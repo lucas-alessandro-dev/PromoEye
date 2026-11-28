@@ -8,6 +8,8 @@ import type {
   MessageDTO,
   MessageUpdateInput,
   OfferDTO,
+  OwnerFilter,
+  PasswordChangeInput,
   PreviewInput,
   PreviewResult,
   PreviewRow,
@@ -16,9 +18,12 @@ import type {
   ProductListDTO,
   RunDTO,
   SenderSettings,
+  SessionInfoDTO,
   SettingsDTO,
   SettingsInput,
   StoreDTO,
+  UserDTO,
+  UserWithPasswordDTO,
   WatchItemDTO,
   WatchItemInput,
   WhatsAppGroupDTO,
@@ -89,7 +94,7 @@ async function request<T>(method: Method, path: string, body?: unknown): Promise
   }
 
   if (!res.ok) {
-    if (res.status === 401 && path !== '/login' && path !== '/me') onUnauthorized?.()
+    if (res.status === 401 && path !== '/login' && path !== '/me' && path !== '/session') onUnauthorized?.()
     const obj = (data ?? {}) as { error?: string; issues?: ApiIssue[] }
     const fallback =
       res.status === 401
@@ -148,7 +153,23 @@ export interface StorePatch {
   trustNote?: string | null
 }
 
+/**
+ * Campos de conta como o formulário manda (texto): o servidor converte.
+ * Teto e validade vazios = o do plano / sem validade.
+ */
+export interface UserForm {
+  email?: string
+  name?: string
+  role?: UserDTO['role']
+  itemLimit?: string | number | null
+  accessUntil?: string | null
+  notes?: string | null
+  active?: boolean
+}
+
 export interface OffersQuery {
+  /** De quem são os itens (padrão: tudo o que a pessoa vê). */
+  owner?: OwnerFilter
   itemId?: string
   storeId?: string
   deals?: boolean
@@ -165,16 +186,18 @@ export const api = {
   login: (input: LoginInput) => request<MeDTO>('POST', '/login', input),
   logout: () => request<void>('POST', '/logout'),
   me: () => request<MeDTO>('GET', '/me'),
+  session: () => request<SessionInfoDTO>('GET', '/session'),
+  changePassword: (input: PasswordChangeInput) => request<void>('POST', '/me/password', input),
 
   // Painel e coletas
-  dashboard: () => request<DashboardDTO>('GET', '/dashboard'),
+  dashboard: (owner?: OwnerFilter) => request<DashboardDTO>('GET', `/dashboard${qs({ owner })}`),
   runs: (limit = 20) => request<RunDTO[]>('GET', `/runs${qs({ limit })}`),
   run: (id: string) => request<RunDTO>('GET', `/runs/${encodeURIComponent(id)}`),
   startRun: (itemIds?: string[]) =>
     request<{ runId: string }>('POST', '/runs', itemIds?.length ? { itemIds } : {}),
 
   // Itens
-  items: () => request<WatchItemDTO[]>('GET', '/items'),
+  items: (owner?: OwnerFilter) => request<WatchItemDTO[]>('GET', `/items${qs({ owner })}`),
   item: (id: string) => request<WatchItemDTO>('GET', `/items/${encodeURIComponent(id)}`),
   createItem: (input: WatchItemInput) => request<WatchItemDTO>('POST', '/items', input),
   updateItem: (id: string, input: WatchItemInput) =>
@@ -189,6 +212,7 @@ export const api = {
     request<{ rows: OfferDTO[]; total: number }>(
       'GET',
       `/offers${qs({
+        owner: q.owner,
         itemId: q.itemId,
         storeId: q.storeId,
         deals: q.deals,
@@ -246,6 +270,14 @@ export const api = {
   whatsappGroups: () => request<WhatsAppGroupDTO[]>('GET', '/whatsapp/groups'),
   saveSender: (input: SenderSettings) => request<WhatsAppStatusDTO>('PUT', '/whatsapp/settings', input),
   whatsappTest: (target: 'me' | 'group') => request<{ ok: true }>('POST', '/whatsapp/test', { target }),
+
+  // Usuários (só admin)
+  users: () => request<UserDTO[]>('GET', '/users'),
+  createUser: (input: UserForm) => request<UserWithPasswordDTO>('POST', '/users', input),
+  updateUser: (id: string, input: UserForm) => request<UserDTO>('PATCH', `/users/${encodeURIComponent(id)}`, input),
+  /** Gera senha nova (aparece uma vez) e derruba as sessões da conta. */
+  resetUserPassword: (id: string) => request<UserWithPasswordDTO>('POST', `/users/${encodeURIComponent(id)}/password`),
+  deleteUser: (id: string) => request<void>('DELETE', `/users/${encodeURIComponent(id)}`),
 
   // Configurações
   settings: () => request<SettingsDTO>('GET', '/settings'),

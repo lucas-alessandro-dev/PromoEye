@@ -6,19 +6,22 @@ import { parse } from '../../lib/validate.js'
 import { adapterFor } from '../../collector/adapters/index.js'
 import { storeContext } from '../../collector/run.js'
 import { storeDTO } from '../../services/dto.js'
+import { ADMIN_VIEWER, viewer } from '../../plugins/auth.js'
 
 export async function storeRoutes(app: FastifyInstance) {
-  app.addHook('preHandler', app.authenticate)
+  app.addHook('preHandler', app.identify)
 
-  app.get('/stores', async () => {
+  // A lista é de todos (o formulário do item escolhe as lojas); mexer, só o admin.
+  app.get('/stores', async (request) => {
     const stores = await prisma.store.findMany({
       orderBy: { sortOrder: 'asc' },
       include: { _count: { select: { offers: true } } },
     })
-    return stores.map(storeDTO)
+    const v = viewer(request)
+    return stores.map((s) => storeDTO(s, v))
   })
 
-  app.patch<{ Params: { id: string } }>('/stores/:id', async (request, reply) => {
+  app.patch<{ Params: { id: string } }>('/stores/:id', { preHandler: app.requireCap('stores') }, async (request, reply) => {
     const input = parse(storeUpdateInput, request.body, reply)
     if (!input) return reply
     const exists = await prisma.store.findUnique({ where: { id: request.params.id } })
@@ -33,11 +36,11 @@ export async function storeRoutes(app: FastifyInstance) {
       },
       include: { _count: { select: { offers: true } } },
     })
-    return storeDTO(updated)
+    return storeDTO(updated, ADMIN_VIEWER)
   })
 
   /** Uma busca ao vivo só nesta loja — para saber se ela está respondendo. */
-  app.post<{ Params: { id: string } }>('/stores/:id/test', async (request, reply) => {
+  app.post<{ Params: { id: string } }>('/stores/:id/test', { preHandler: app.requireCap('stores') }, async (request, reply) => {
     const body = parse(z.object({ query: z.string().trim().min(2).max(160) }), request.body, reply)
     if (!body) return reply
     const store = await prisma.store.findUnique({ where: { id: request.params.id } })

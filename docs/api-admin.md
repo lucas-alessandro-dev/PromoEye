@@ -1,6 +1,6 @@
 # API do painel — `/api/admin/*`
 
-Tipos de entrada e saída: `packages/shared/src/schemas.ts` (importe de `@promoeye/shared`).
+Tipos de entrada e saída: `packages/shared/src/schemas.ts` e `packages/shared/src/access.ts` (importe de `@promoeye/shared`).
 
 Regras gerais:
 
@@ -8,6 +8,9 @@ Regras gerais:
 - **Todo método que não é GET precisa do cabeçalho `X-PromoEye: 1`.** Sem ele: 403. (É a proteção contra CSRF: um site de fora não consegue mandar cabeçalho customizado sem preflight.)
 - Erros: `{ error: string, issues?: { path: string, message: string }[] }`. 401 = sem sessão → mandar para o login.
 - Datas em ISO 8601. Dinheiro em `number` (reais).
+- **Papéis** (`access.ts`): ADMIN (tudo), VIP (os próprios itens, até 30, oferta manual, organizar as ofertas dele), USER/comum (conta de teste: até 3 itens, 10 "Testar busca" por hora, só olha as ofertas) e GUEST (sem login, só a amostra, com Configurações › "Painel de amostra" ligado). Sem a permissão: 403; sem login numa rota que pede conta: 401.
+- **Amostra** = itens sem dono (`ownerId: null`), os da PromoEye: são os únicos da vitrine, do WhatsApp e dos alertas. Item de cliente é privado; o de outro cliente responde 404.
+- **`?owner=`** nas listas (itens, ofertas, painel): `visible` (padrão: tudo o que a pessoa vê), `mine`, `sample`, `clients` (admin) ou o id de uma conta (admin, ou a própria).
 
 ## Sessão
 
@@ -15,16 +18,20 @@ Regras gerais:
 |---|---|---|---|
 | POST | `/api/admin/login` | `LoginInput` | `MeDTO` (seta o cookie) |
 | POST | `/api/admin/logout` | — | `204` |
-| GET | `/api/admin/me` | — | `MeDTO` ou `401` |
+| GET | `/api/admin/me` | — | `MeDTO` (papel, itens usados e teto, validade) ou `401` |
+| GET | `/api/admin/session` | — | `SessionInfoDTO` (`{ demo }`: sem login, o painel mostra a amostra?) |
+| POST | `/api/admin/me/password` | `PasswordChangeInput` | `204`. Troca a própria senha e derruba as outras sessões |
+
+Login de conta desativada ou vencida: `403` com o motivo (só depois da senha certa).
 
 ## Painel
 
 | Método | Rota | Corpo | Resposta |
 |---|---|---|---|
-| GET | `/api/admin/dashboard` | — | `DashboardDTO` |
+| GET | `/api/admin/dashboard?owner=` | — | `DashboardDTO` (mensagens, cliques e WhatsApp zerados para quem não é admin) |
 | GET | `/api/admin/runs?limit=20` | — | `RunDTO[]` |
 | GET | `/api/admin/runs/:id` | — | `RunDTO` |
-| POST | `/api/admin/runs` | `{ itemIds?: string[] }` | `202 { runId }` · `409 { error, runId }` se já há coleta |
+| POST | `/api/admin/runs` | `{ itemIds?: string[] }` | `202 { runId }` · `409 { error, runId }` se já há coleta. Só admin |
 
 A coleta leva de 30 s a 2 min. Depois do POST, consulte `GET /api/admin/runs/:id` a cada 3 s até `status !== 'RUNNING'`.
 
@@ -32,34 +39,36 @@ A coleta leva de 30 s a 2 min. Depois do POST, consulte `GET /api/admin/runs/:id
 
 | Método | Rota | Corpo | Resposta |
 |---|---|---|---|
-| GET | `/api/admin/items` | — | `WatchItemDTO[]` |
+| GET | `/api/admin/items?owner=` | — | `WatchItemDTO[]` (com `ownerId`, `ownerName` e `canEdit`) |
 | GET | `/api/admin/items/:id` | — | `WatchItemDTO` |
-| POST | `/api/admin/items` | `WatchItemInput` | `201 WatchItemDTO` |
-| PUT | `/api/admin/items/:id` | `WatchItemInput` | `WatchItemDTO` |
+| POST | `/api/admin/items` | `WatchItemInput` | `201 WatchItemDTO`. Cliente: o dono é ele, e `403` acima do teto. Admin: `ownerId` escolhe o dono (padrão: PromoEye) |
+| PUT | `/api/admin/items/:id` | `WatchItemInput` | `WatchItemDTO`. Só quem pode editar (a amostra, só o admin) |
 | DELETE | `/api/admin/items/:id` | — | `204` |
-| POST | `/api/admin/items/preview` | `PreviewInput` | `PreviewResult` (busca ao vivo, não grava nada; ~5–15 s) |
+| POST | `/api/admin/items/preview` | `PreviewInput` | `PreviewResult` (busca ao vivo, não grava nada; ~5–15 s). `429` acima do limite por hora do plano |
 | GET | `/api/admin/items/:id/snapshots?days=30` | — | `{ at: string, minPrice: number \| null, storeId: string \| null }[]` |
 
 ## Ofertas
 
 | Método | Rota | Corpo | Resposta |
 |---|---|---|---|
-| GET | `/api/admin/offers?itemId=&storeId=&deals=1&hidden=1&fresh=1&q=&limit=50&offset=0` | — | `{ rows: OfferDTO[], total: number }` |
-| PATCH | `/api/admin/offers/:id` | `OfferUpdateInput` | `OfferDTO` |
-| DELETE | `/api/admin/offers/:id` | — | `204` |
+| GET | `/api/admin/offers?owner=&itemId=&storeId=&deals=1&hidden=1&fresh=1&q=&limit=50&offset=0` | — | `{ rows: OfferDTO[], total: number }` |
+| PATCH | `/api/admin/offers/:id` | `OfferUpdateInput` | `OfferDTO`. Admin e VIP (itens dele); `affiliateUrl` só o admin grava |
+| DELETE | `/api/admin/offers/:id` | — | `204`. Admin e VIP (itens dele) |
 | GET | `/api/admin/offers/:id/history` | — | `PricePointDTO[]` |
-| POST | `/api/admin/offers/manual` | `ManualOfferInput` | `201 OfferDTO` |
-| POST | `/api/admin/offers/:id/message` | — | `201 MessageDTO` (rascunho de WhatsApp desta oferta) |
+| POST | `/api/admin/offers/manual` | `ManualOfferInput` | `201 OfferDTO`. Admin e VIP (itens dele) |
+| POST | `/api/admin/offers/:id/message` | — | `201 MessageDTO` (rascunho de WhatsApp desta oferta). Só admin e só item da amostra |
+| POST | `/api/admin/offers/:id/product` | `OfferProductInput` | `OfferDTO`. Só admin |
 
 `fresh=1` (padrão) = só anúncios vistos nas últimas 3 h ou manuais. `hidden=1` inclui os ocultos.
 `outboundUrl` no `OfferDTO` é o link `/ir/:id` público, que aplica o afiliado e conta o clique.
+Para quem não é admin, `affiliateUrl` vem `null`, `hasAffiliate` `false` e `clicks` `0`.
 
 ## Lojas
 
 | Método | Rota | Corpo | Resposta |
 |---|---|---|---|
-| GET | `/api/admin/stores` | — | `StoreDTO[]` |
-| PATCH | `/api/admin/stores/:id` | `StoreUpdateInput` | `StoreDTO` |
+| GET | `/api/admin/stores` | — | `StoreDTO[]` (todos; `affiliateTemplate` só para o admin) |
+| PATCH | `/api/admin/stores/:id` | `StoreUpdateInput` | `StoreDTO`. Só admin (como o resto desta seção e as de WhatsApp, catálogo, afiliados, alertas e configurações) |
 | POST | `/api/admin/stores/:id/test` | `{ query: string }` | `{ ok: boolean, count: number, sample: PreviewRow[], message: string \| null, tookMs: number }` |
 
 ## WhatsApp (fila de saída)
@@ -115,6 +124,18 @@ O mesmo pelo terminal: `npm run check:affiliates` (`-- --live` para seguir os re
 | DELETE | `/api/admin/alerts/:id` | — | `204`. Apaga de vez (pedido de exclusão, LGPD) |
 
 Rotas públicas (vitrine, sem sessão, funcionam sem JavaScript): `POST /alertas` (formulário), `GET /alertas/:id/:assinatura` (página do link do e-mail), `POST /alertas/:id/:assinatura/confirmar` e `POST /alertas/:id/:assinatura/cancelar` (também o cancelamento em um clique do Gmail, RFC 8058).
+
+## Usuários (só admin)
+
+| Método | Rota | Corpo | Resposta |
+|---|---|---|---|
+| GET | `/api/admin/users` | — | `UserDTO[]` (com itens usados, teto e estado do acesso) |
+| POST | `/api/admin/users` | `UserCreateInput` | `201 UserWithPasswordDTO`: a senha inicial aparece só nesta resposta · `409` e-mail repetido |
+| PATCH | `/api/admin/users/:id` | `UserUpdateInput` | `UserDTO`. Desativar, vencer ou rebaixar derruba as sessões na hora |
+| POST | `/api/admin/users/:id/password` | — | `UserWithPasswordDTO` (senha nova; derruba as sessões) |
+| DELETE | `/api/admin/users/:id` | — | `204`. Apaga a conta **e os itens dela** |
+
+O admin não muda o próprio papel, não se desativa, não se apaga e não apaga o último admin (`400`). Conta desativada ou vencida não entra e os itens dela saem da coleta (o histórico fica). `npm run create-admin` cria (ou promove) um admin pelo terminal.
 
 ## Configurações
 

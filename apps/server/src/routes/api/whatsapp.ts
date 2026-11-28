@@ -20,7 +20,7 @@ const include = { offer: { include: { store: { select: { name: true } } } } } as
 
 /** Conexão do número, grupo e regras do envio automático (página WhatsApp do painel). */
 export async function whatsappRoutes(app: FastifyInstance) {
-  app.addHook('preHandler', app.authenticate)
+  app.addHook('preHandler', app.requireCap('whatsapp'))
 
   /** Erro do WAHA vira 502 com a explicação; o resto segue para o tratador padrão. */
   const fail = (reply: FastifyReply, err: unknown) => {

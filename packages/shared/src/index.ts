@@ -1,4 +1,5 @@
 export * from './schemas.js'
+export * from './access.js'
 export * from './flags.js'
 export * from './gtin.js'
 export * from './format.js'

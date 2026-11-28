@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import type { OfferDTO } from '@promoeye/shared'
 import { formatBRL, normalizeGtin, timeAgo } from '@promoeye/shared'
 import { ApiError, api, errorMessage } from '../api'
+import { useAuth } from '../context/auth'
 import { useToast } from '../context/toast'
 import { useLoad } from '../lib/hooks'
 import { Badge, Flags, Price, Thumb } from './Deal'
@@ -48,6 +49,8 @@ function OfferRow({
   showItem: boolean
 }) {
   const { toast } = useToast()
+  const { can } = useAuth()
+  const admin = can('offers.affiliate')
   const [modal, setModal] = useState<null | 'affiliate' | 'history' | 'delete' | 'gtin'>(null)
   const [busy, setBusy] = useState(false)
 
@@ -152,12 +155,16 @@ function OfferRow({
         <a className="btn btn-sm btn-primary" href={o.outboundUrl} target="_blank" rel="noopener noreferrer">
           Abrir
         </a>
-        <button type="button" className="btn btn-sm btn-ghost" onClick={() => setModal('affiliate')} disabled={busy}>
-          {o.affiliateUrl ? 'Editar afiliado' : 'Link de afiliado'}
-        </button>
-        <button type="button" className="btn btn-sm btn-ghost" onClick={makeMessage} disabled={busy}>
-          Gerar mensagem
-        </button>
+        {admin && (
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setModal('affiliate')} disabled={busy}>
+            {o.affiliateUrl ? 'Editar afiliado' : 'Link de afiliado'}
+          </button>
+        )}
+        {can('whatsapp') && (
+          <button type="button" className="btn btn-sm btn-ghost" onClick={makeMessage} disabled={busy}>
+            Gerar mensagem
+          </button>
+        )}
         <details className="menu">
           <summary className="btn btn-sm btn-ghost">Mais</summary>
           {/* Fecha o menu depois de escolher uma ação. */}
@@ -165,18 +172,24 @@ function OfferRow({
             <button type="button" className="menu-item" onClick={() => setModal('history')}>
               Histórico de preço
             </button>
-            <button type="button" className="menu-item" onClick={() => setModal('gtin')} disabled={busy}>
-              {o.productId ? 'Trocar ou desligar o EAN' : 'Ligar ao EAN'}
-            </button>
-            <button type="button" className="menu-item" onClick={() => patch({ pinned: !o.pinned }, o.pinned ? 'Oferta desafixada.' : 'Oferta fixada no topo da vitrine.')} disabled={busy}>
-              {o.pinned ? 'Desafixar' : 'Fixar no topo'}
-            </button>
-            <button type="button" className="menu-item" onClick={() => patch({ hidden: !o.hidden }, o.hidden ? 'Oferta visível de novo.' : 'Oferta ocultada da vitrine.')} disabled={busy}>
-              {o.hidden ? 'Mostrar na vitrine' : 'Ocultar da vitrine'}
-            </button>
-            <button type="button" className="menu-item menu-danger" onClick={() => setModal('delete')} disabled={busy}>
-              Excluir oferta
-            </button>
+            {can('catalog') && (
+              <button type="button" className="menu-item" onClick={() => setModal('gtin')} disabled={busy}>
+                {o.productId ? 'Trocar ou desligar o EAN' : 'Ligar ao EAN'}
+              </button>
+            )}
+            {o.canEdit && (
+              <>
+                <button type="button" className="menu-item" onClick={() => patch({ pinned: !o.pinned }, o.pinned ? 'Oferta desafixada.' : admin ? 'Oferta fixada no topo da vitrine.' : 'Oferta fixada no topo.')} disabled={busy}>
+                  {o.pinned ? 'Desafixar' : 'Fixar no topo'}
+                </button>
+                <button type="button" className="menu-item" onClick={() => patch({ hidden: !o.hidden }, o.hidden ? 'Oferta visível de novo.' : admin ? 'Oferta ocultada da vitrine.' : 'Oferta ocultada.')} disabled={busy}>
+                  {o.hidden ? (admin ? 'Mostrar na vitrine' : 'Mostrar de novo') : admin ? 'Ocultar da vitrine' : 'Ocultar'}
+                </button>
+                <button type="button" className="menu-item menu-danger" onClick={() => setModal('delete')} disabled={busy}>
+                  Excluir oferta
+                </button>
+              </>
+            )}
           </div>
         </details>
       </div>

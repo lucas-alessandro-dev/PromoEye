@@ -11,7 +11,7 @@ const include = { offer: { include: { store: { select: { name: true } } } } } as
 export async function messageRoutes(app: FastifyInstance) {
   app.addHook('preHandler', app.authenticate)
 
-  app.get('/messages', async (request) => {
+  app.get('/messages', { preHandler: app.requireCap('whatsapp') }, async (request) => {
     const { status } = z.object({ status: z.enum(MESSAGE_STATUSES).optional() }).parse(request.query)
     const rows = await prisma.outboundMessage.findMany({
       where: status ? { status } : {},
@@ -23,7 +23,7 @@ export async function messageRoutes(app: FastifyInstance) {
     return rows.map(messageDTO)
   })
 
-  app.patch<{ Params: { id: string } }>('/messages/:id', async (request, reply) => {
+  app.patch<{ Params: { id: string } }>('/messages/:id', { preHandler: app.requireCap('whatsapp') }, async (request, reply) => {
     const input = parse(messageUpdateInput, request.body, reply)
     if (!input) return reply
     const exists = await prisma.outboundMessage.findUnique({ where: { id: request.params.id } })
@@ -49,9 +49,9 @@ export async function messageRoutes(app: FastifyInstance) {
     return messageDTO(updated)
   })
 
-  app.get('/settings', async () => getSettingsDTO())
+  app.get('/settings', { preHandler: app.requireCap('settings') }, async () => getSettingsDTO())
 
-  app.put('/settings', async (request, reply) => {
+  app.put('/settings', { preHandler: app.requireCap('settings') }, async (request, reply) => {
     const input = parse(settingsInput, request.body, reply)
     if (!input) return reply
     return saveSettings(input)
