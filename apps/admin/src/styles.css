@@ -1152,6 +1152,42 @@ img {
   margin-left: var(--s-2);
 }
 
+/* "Mais" (details) ao lado do "Editar": details é bloco e caía para a linha de baixo. */
+.cell-actions > .menu {
+  display: inline-block;
+  vertical-align: top;
+  margin-left: var(--s-2);
+}
+
+/* Linha apagada (pausada, vencida…): só os dados; botões e o menu "Mais"
+   ficam nítidos (a opacidade na linha deixava o menu aberto transparente). */
+.rtable tr.is-muted {
+  opacity: 1;
+}
+
+.rtable tr.is-muted > td:not(.cell-actions) {
+  opacity: 0.72;
+}
+
+/* O overflow da tabela arredonda os cantos, mas cortava o menu aberto. */
+.rtable:has(.menu[open]) {
+  overflow: visible;
+}
+
+@media (min-width: 761px) {
+  /* Na coluna de ações (à direita), o menu abre para a esquerda, sem sair da tela. */
+  .cell-actions .menu-panel {
+    left: auto;
+    right: 0;
+  }
+
+  /* Na última linha, abre para cima: para baixo, ficaria fora da tela. */
+  .rtable tr:last-child .cell-actions .menu-panel {
+    top: auto;
+    bottom: calc(100% + 4px);
+  }
+}
+
 .strong-link {
   font-weight: 500;
 }
@@ -1206,7 +1242,8 @@ img {
     text-align: left;
   }
 
-  .cell-actions .btn + .btn {
+  .cell-actions .btn + .btn,
+  .cell-actions > .menu {
     margin-left: 0;
   }
 

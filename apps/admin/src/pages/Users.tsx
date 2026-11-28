@@ -125,10 +125,13 @@ export function Users() {
               return (
                 <tr key={u.id} className={u.status === 'ok' ? '' : 'is-muted'}>
                   <td data-label="Conta">
-                    <strong>{u.name}</strong>
-                    {self && <span className="muted small"> (você)</span>}
-                    <span className="muted small block">{u.email}</span>
-                    {u.notes && <span className="muted small block">{u.notes}</span>}
+                    {/* Um bloco só: no celular a célula vira grade (rótulo | valor). */}
+                    <div>
+                      <strong>{u.name}</strong>
+                      {self && <span className="muted small"> (você)</span>}
+                      <span className="muted small block">{u.email}</span>
+                      {u.notes && <span className="muted small block">{u.notes}</span>}
+                    </div>
                   </td>
                   <td data-label="Papel">
                     <Badge tone={u.role === 'ADMIN' ? 'info' : u.role === 'VIP' ? 'good' : 'neutral'}>{ROLE_LABEL[u.role]}</Badge>
@@ -137,10 +140,10 @@ export function Users() {
                     {u.role === 'ADMIN' ? (
                       <span className="muted">—</span>
                     ) : (
-                      <>
+                      <div>
                         {u.itemCount} de {u.effectiveItemLimit ?? '∞'}
                         {u.itemLimit !== null && <span className="muted small block">teto próprio</span>}
-                      </>
+                      </div>
                     )}
                   </td>
                   <td data-label="Acesso">
