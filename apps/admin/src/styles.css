@@ -2230,3 +2230,66 @@ img {
     flex-direction: column;
   }
 }
+
+/* ── Contas e papéis ─────────────────────────────────────────────────────── */
+
+.sidebar-role {
+  display: block;
+  font-size: 0.75rem;
+  opacity: 0.75;
+  letter-spacing: 0.02em;
+}
+
+.access-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+  margin-top: 0;
+}
+
+.access-banner p {
+  flex: 1 1 320px;
+  margin: 0;
+}
+
+/* Senha inicial: aparece uma vez, para copiar e repassar ao cliente. */
+.password-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  margin: var(--s-3) 0;
+  background: var(--card-alt);
+  border: 1px dashed var(--line);
+  border-radius: var(--r-md);
+}
+
+.password-box code {
+  flex: 1 1 auto;
+  font-size: 1.15rem;
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+}
+
+.quota {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.section-title {
+  margin: var(--s-5) 0 var(--s-2);
+}
+
+/* Botão com cara de link (dentro de um parágrafo). */
+.link-btn {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

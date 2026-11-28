@@ -107,6 +107,12 @@ export function Settings() {
               onChange={(v) => set('allowIndexing', v)}
               hint="Ligue quando a vitrine estiver no domínio definitivo."
             />
+            <Switch
+              label="Painel de amostra para visitantes"
+              checked={form.demoPanel}
+              onChange={(v) => set('demoPanel', v)}
+              hint="Quem abre o /painel sem login vê os itens da PromoEye, só para olhar (sem editar, testar busca ou ver cliques)."
+            />
             <div className="span-2">
               <TextArea
                 label="Aviso de afiliado"

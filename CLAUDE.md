@@ -17,8 +17,8 @@
 - Monorepo npm workspaces, TypeScript, Node ≥ 22.
   - `apps/server`: Fastify. Vitrine SSR (Nunjucks), API do painel (`/api/admin/*`), redirecionamento rastreado `/ir/<id>`, coletor e agendador (croner), filas do WhatsApp (WAHA) e do Telegram (bot), alertas por e-mail.
   - `apps/admin`: React + Vite em `/painel`.
-  - `packages/shared`: contratos zod, selos, formatação, catálogo de lojas, mensagem do WhatsApp, GTIN (`gtin.ts`).
-- PostgreSQL + Prisma. Modelos: `Store`, `WatchItem`, `Offer`, `PricePoint`, `ItemSnapshot`, `Product`, `PriceAlert`, `CollectorRun`, `Click`, `OutboundMessage`, `Setting`, `AdminUser`, `AdminSession`.
+  - `packages/shared`: contratos zod, papéis e permissões (`access.ts`), selos, formatação, catálogo de lojas, mensagem do WhatsApp, GTIN (`gtin.ts`).
+- PostgreSQL + Prisma. Modelos: `Store`, `WatchItem` (com `ownerId`), `Offer`, `PricePoint`, `ItemSnapshot`, `Product`, `PriceAlert`, `CollectorRun`, `Click`, `OutboundMessage`, `Setting`, `AdminUser` (com `role`), `AdminSession`.
 - Testes: Vitest (`npm test`), só funções puras, sem banco.
 - Produção: Docker Compose na VPS Hostinger compartilhada, atrás do Caddy (HTTPS). Deploy: `bash ops/vps/deploy.sh` (envia a pasta, commitada ou não). O `ops/entrypoint.sh` aplica as migrações a cada subida. Domínio `https://promoeye.com.br` (DNS na Hostinger: A `@` → VPS, `www` CNAME). O provisório `promoeye.187-53-119-70.sslip.io` e o `www` respondem 301 com o caminho (`PUBLIC_URL_ALIASES`): não tirar, há links `/ir/` antigos no grupo. Trocar de domínio: `docs/deploy-vps.md`.
 
@@ -73,12 +73,19 @@
 - Avisa com preço-alvo atingido ou, sem alvo, com `isDeal`. Máximo 1 e-mail a cada 12 h por alerta, e de novo só se cair mais 2%.
 - Ligado só com `SMTP_URL` e `SMTP_FROM`. Sem eles o formulário some.
 
+### 3.10 Usuários, papéis e amostra (`packages/shared/src/access.ts`)
+- **ADMIN** (a PromoEye): tudo, inclusive Usuários. **VIP** (cliente): os próprios itens (até 30), "Testar busca" (60/h), oferta manual e organizar as ofertas dele. **USER/comum** (teste): até 3 itens, 10 testes/h, só olha as ofertas, validade sugerida de 7 dias. **GUEST** (sem login): só a amostra, se Configurações › "Painel de amostra" estiver ligado.
+- **Amostra = itens sem dono** (`ownerId` nulo, os da PromoEye). Só eles aparecem na vitrine, no sitemap, no WhatsApp, no Telegram, nos alertas por e-mail, nas páginas de produto e na lista de descartes. Item de cliente é privado (o de outro cliente responde 404). Para consultas públicas use `SAMPLE_ITEM` (`services/access.ts`).
+- Contas: o admin cria no painel (Usuários); a senha inicial é gerada e aparece uma vez. Teto de itens e validade por conta. Desativada ou vencida: não entra, sessões caem na hora e os itens saem da coleta (`collectableItems`). `npm run create-admin` cria/promove um admin.
+- "Buscar agora" é só do admin: a coleta é uma por vez e um cliente faria a agendada pular. Afiliado colado, cliques e números do negócio também. WhatsApp, Telegram e a fila dos grupos (`/messages`) são só do admin (permissões `whatsapp` e `telegram`).
+- Contas antigas viraram ADMIN na migração `20261128190000_user_roles` (só aditiva).
+
 ## 4. UI
 
 - Tokens "stitch": petróleo `#072C2C`, laranja `#FF5F03` (`#E95603` na vitrine, por contraste AA), areia `#EDEADE`, Mona Sans. Kit da taste-skill em `apps/server/public/assets` (não editar); estilos próprios em `apps/server/public/site/site.css`; peças em `views/partials/_macros.njk`.
 - Rotas públicas (SSR, **100% sem JavaScript**): `/`, `/ofertas/<slug>` (item), `/produtos/<slug>` (produto por EAN), `/alertas/...`, `/sitemap.xml` (itens + produtos com oferta), `/robots.txt`.
 - JSON-LD (`lib/jsonld.ts`): Product + AggregateOffer + BreadcrumbList. Item com 2+ marcas vira ItemList, porque marcar categoria como Product é enganoso. Todo JSON-LD passa por `jsonLdScript`, que escapa `< > &` e os separadores de linha.
-- Painel: Painel, Itens, Ofertas, Lojas (com verificação de afiliados), Catálogo, Alertas, WhatsApp, Telegram, Configurações.
+- Painel: Painel, Itens, Ofertas, Lojas (com verificação de afiliados), Catálogo, Alertas, WhatsApp, Telegram, Usuários, Configurações, Minha conta. O menu e os botões seguem as permissões (`useAuth().can`); o servidor recusa do mesmo jeito.
 
 ## 5. Estado e backlog
 
@@ -97,6 +104,10 @@
 - Polishop revisada (24/11/2026). Já era loja VTEX automática desde o início, com logo, EAN e marca. Agora também: Pix pela tabela de parcelas ("Preço no Pix", vale para todas as VTEX), outlet descartado, preço à vista no esgotado e teste do painel com "airfryer". A mensagem do grupo passou a dizer "no Pix"/"à vista" e "ou R$ Y no cartão", e o "de" igual ao cartão deixou de sair riscado. A loja vende quase só marca própria (Ichef, Polishop): só aparece na vitrine se um item vigiado casar com os títulos dela ("Airfryer", tudo junto).
 - Shopee (24/11/2026): adaptador `SHOPEE` pela API oficial de afiliados, migração `20261124180000_shopee_adapter` (só acrescenta o valor ao enum), loja no seed (`shopee`, ordem 100, só confiáveis). Painel › Lojas mostra "falta credencial" até haver `SHOPEE_APP_ID`/`SHOPEE_APP_SECRET`; a verificação de afiliados entende o link que vem da API. Escrito sem acesso à API real: o formato veio da documentação da Open API e só foi testado com respostas simuladas.
 
+### Feito (branch `claude/cool-albattani-nleii8`, 28/11/2026)
+- Usuários VIP e comum com itens próprios e privados; amostra (itens da PromoEye) no painel sem login; tela Usuários e Minha conta. Migração `20261128190000_user_roles`, só aditiva.
+- Juntada (28/11) com esta branch, a Shopee e a `fix/telegram-todas-mensagens`: item de cliente não vai para nenhum grupo (WhatsApp nem Telegram); a página Telegram e a fila ganharam permissão de admin.
+
 ### Pendente (depende de decisão ou acesso do Lucas)
 - Contratar SMTP (Brevo/SES/Resend) e configurar SPF/DKIM no DNS de `promoeye.com.br` (zona na Hostinger).
 - Cadastrar e validar os afiliados reais (Amazon `tag`, redes para VTEX). Mercado Livre: modelo `matt_word`/`matt_tool` cadastrado em 19/11. Magalu (Influenciador Magalu): loja `https://www.magazinevoce.com.br/magazinepromoeye/`; o link de afiliado de cada oferta manual é o caminho do produto da Magalu depois desse endereço. Nunca colar uma URL inteira no modelo da loja: sem marcador, ela vira parâmetro e o link sai quebrado.
@@ -109,6 +120,7 @@
 - Catálogo além dos itens vigiados: descoberta de produtos por categoria, não só pela busca de cada item.
 - Normalizar a comparação Pix × cartão entre lojas sem quebrar o histórico.
 - WhatsApp 1:1 só com opt-in iniciado pela pessoa (ela manda a primeira mensagem; webhook do WAHA).
+- Aviso por e-mail para o cliente VIP quando o item dele cair (depende do SMTP); cadastro de conta de teste pelo próprio visitante (com confirmação por e-mail).
 
 ## 6. Diretrizes para alterar este repositório
 

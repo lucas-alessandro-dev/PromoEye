@@ -3,6 +3,7 @@ import { daysUntilBlackFriday, displayGtin, flagTone, shownListDiscount } from '
 import type { Offer, PricePoint, Store, WatchItem } from '@prisma/client'
 import { publicUrl } from '../config.js'
 import { num, numReq, prisma } from '../lib/prisma.js'
+import { SAMPLE_ITEM } from '../services/access.js'
 import { render } from '../lib/render.js'
 import { normalize } from '../lib/text.js'
 import { breadcrumbLd, itemLd, jsonLdScript, siteLd } from '../lib/jsonld.js'
@@ -107,7 +108,8 @@ export function cardVM(o: OfferFull): CardVM {
 const currentWhere = () => ({
   hidden: false,
   store: { enabled: true },
-  watchItem: { active: true },
+  // Só itens da PromoEye (a amostra): os itens dos clientes nunca aparecem aqui.
+  watchItem: { active: true, ...SAMPLE_ITEM },
   OR: [{ source: 'MANUAL' as const }, { lastSeenAt: { gte: new Date(Date.now() - FRESH_MS) } }],
 })
 const freshWhere = () => ({ ...currentWhere(), available: true })
@@ -382,7 +384,7 @@ export function sparkline(points: Point[], since: Date, now: Date) {
 
 /** Página 404 da vitrine, com alguns itens de verdade para a pessoa seguir navegando. */
 export async function renderNotFound(request: FastifyRequest, reply: FastifyReply, kind: 'page' | 'item' = 'page') {
-  const items = await prisma.watchItem.findMany({ where: { active: true }, orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] })
+  const items = await prisma.watchItem.findMany({ where: { active: true, ...SAMPLE_ITEM }, orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] })
   const suggestions = sortCards(await loadProductCards(items), 'relevancia').filter((c) => c.best).slice(0, 5)
   return render(reply.code(404), 'not-found.njk', {
     ...(await baseContext()),
@@ -406,7 +408,7 @@ export async function siteRoutes(app: FastifyInstance) {
 
   app.get('/sitemap.xml', async (_req, reply) => {
     const [items, products] = await Promise.all([
-      prisma.watchItem.findMany({ where: { active: true }, select: { slug: true, updatedAt: true } }),
+      prisma.watchItem.findMany({ where: { active: true, ...SAMPLE_ITEM }, select: { slug: true, updatedAt: true } }),
       // Só produto com oferta de agora: página de produto sem preço é página vazia para o Google.
       prisma.product.findMany({
         where: { offers: { some: freshWhere() } },
@@ -430,7 +432,7 @@ export async function siteRoutes(app: FastifyInstance) {
     const base = await baseContext()
 
     const [items, stores, offerCount, lastRun, dealTotal] = await Promise.all([
-      prisma.watchItem.findMany({ where: { active: true }, orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] }),
+      prisma.watchItem.findMany({ where: { active: true, ...SAMPLE_ITEM }, orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] }),
       prisma.store.findMany({ where: { enabled: true }, orderBy: { sortOrder: 'asc' } }),
       prisma.offer.count({ where: freshWhere() }),
       prisma.collectorRun.findFirst({ where: { status: { in: ['OK', 'PARTIAL'] } }, orderBy: { startedAt: 'desc' } }),
@@ -531,7 +533,8 @@ export async function siteRoutes(app: FastifyInstance) {
   app.get<{ Params: { slug: string }; Querystring: { dias?: string; alerta?: string } }>('/ofertas/:slug', async (request, reply) => {
     if (!(await gate(request, reply))) return reply
     const item = await prisma.watchItem.findUnique({ where: { slug: request.params.slug } })
-    if (!item || !item.active) return renderNotFound(request, reply, 'item')
+    // Item de cliente é privado: para a vitrine, ele não existe.
+    if (!item || !item.active || item.ownerId !== null) return renderNotFound(request, reply, 'item')
     const base = await baseContext()
     const now = new Date()
     const days = [7, 30, 90].includes(Number(request.query.dias)) ? Number(request.query.dias) : 30
@@ -548,7 +551,7 @@ export async function siteRoutes(app: FastifyInstance) {
         orderBy: { at: 'asc' },
       }),
       prisma.collectorRun.findFirst({ where: { status: { not: 'RUNNING' } }, orderBy: { startedAt: 'desc' } }),
-      prisma.watchItem.findMany({ where: { active: true, id: { not: item.id } }, orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] }),
+      prisma.watchItem.findMany({ where: { active: true, ...SAMPLE_ITEM, id: { not: item.id } }, orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] }),
     ])
 
     const current = offers.filter((o) => isCurrent(o, now))

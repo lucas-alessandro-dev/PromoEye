@@ -3,6 +3,7 @@ import { displayGtin } from '@promoeye/shared'
 import { publicUrl } from '../config.js'
 import { numReq, prisma } from '../lib/prisma.js'
 import { render } from '../lib/render.js'
+import { SAMPLE_ITEM } from '../services/access.js'
 import { breadcrumbLd, jsonLdScript, productLd } from '../lib/jsonld.js'
 import { typicalPrice } from '../collector/scoring.js'
 import { alertBoxVM } from './alerts.js'
@@ -29,7 +30,8 @@ export async function productRoutes(app: FastifyInstance) {
     const since = new Date(now.getTime() - days * DAY)
 
     const offers = await prisma.offer.findMany({
-      where: { productId: product.id, hidden: false, store: { enabled: true }, watchItem: { active: true } },
+      // Só anúncios de itens da PromoEye: o que um cliente acompanha é dele.
+      where: { productId: product.id, hidden: false, store: { enabled: true }, watchItem: { active: true, ...SAMPLE_ITEM } },
       include: { store: true, watchItem: true, product: { select: { slug: true } }, history: { orderBy: { at: 'asc' } } },
     })
     const current = offers.filter((o) => isCurrent(o, now))

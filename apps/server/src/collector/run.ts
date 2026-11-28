@@ -12,6 +12,7 @@ import type { RawOffer, StoreContext } from './types.js'
 import { linkOffersToProducts, type CatalogRow } from './catalog.js'
 import { FRESH_MS } from './fresh.js'
 import { processAlerts } from '../services/alerts/notify.js'
+import { collectableItems } from '../services/access.js'
 
 /**
  * Uma coleta: para cada loja ativa, busca cada item acompanhado; filtra o que
@@ -116,9 +117,11 @@ async function execute(runId: string, opts: { itemIds?: string[]; log?: (m: stri
 
   try {
     const settings = await getSettings()
+    // Itens de conta desligada ou vencida ficam de fora (o histórico fica guardado).
+    // A amostra (itens da PromoEye, os da vitrine) vai primeiro em cada loja.
     const items = await prisma.watchItem.findMany({
-      where: { active: true, ...(opts.itemIds?.length ? { id: { in: opts.itemIds } } : {}) },
-      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+      where: { active: true, ...collectableItems(), ...(opts.itemIds?.length ? { id: { in: opts.itemIds } } : {}) },
+      orderBy: [{ ownerId: { sort: 'asc', nulls: 'first' } }, { sortOrder: 'asc' }, { createdAt: 'asc' }],
     })
     const stores = await prisma.store.findMany({
       where: { enabled: true, adapter: { not: 'MANUAL' } },
@@ -272,7 +275,8 @@ async function processItem(
         // um problema (usado, vitrine, modelo vizinho, vendedor desconhecido).
         const lead = requiredTerms(rules)[0]
         const nearMiss = !/^não tem/.test(s.reason) || (lead !== undefined && containsTerm(normalize(raw.title), lead))
-        if (nearMiss) keepReject(rejects, { store: store.name, item: item.name, title: raw.title.slice(0, 140), price: raw.price, reason: s.reason })
+        // A amostra de descartes aparece na vitrine: só de itens da PromoEye.
+        if (nearMiss && item.ownerId === null) keepReject(rejects, { store: store.name, item: item.name, title: raw.title.slice(0, 140), price: raw.price, reason: s.reason })
         continue
       }
       accepted.push({ store, raw })
@@ -468,9 +472,10 @@ async function processItem(
   // 6. Rascunho para o grupo: só a oferta mais barata do item, e só se for
   //    promoção e mais barata que a última que já mandamos. Assim o grupo não
   //    recebe cinco mensagens do mesmo iPhone em cores diferentes. Todo item
-  //    vai para os dois canais (WhatsApp, Telegram); cada um tem a sua
-  //    mensagem e aplica a regra de repetição sobre as mensagens dele.
-  if (best?.isDeal) {
+  //    da PromoEye vai para os dois canais (WhatsApp, Telegram); cada um tem a
+  //    sua mensagem e aplica a regra de repetição sobre as mensagens dele.
+  //    Item de cliente nunca vai para grupo nenhum: é só dele.
+  if (best?.isDeal && item.ownerId === null) {
     if (settings.whatsapp.autoDraft) await draftForBestDeal(item, best.offer.id)
     if (await telegramDraftEnabled()) await draftForBestDeal(item, best.offer.id, { channel: 'telegram' })
   }
@@ -492,6 +497,8 @@ export async function draftForBestDeal(
 ): Promise<boolean> {
   const force = opts.force ?? false
   const channel = opts.channel ?? 'whatsapp'
+  // O grupo é da vitrine: só itens da PromoEye (a amostra), nunca o de um cliente.
+  if (item.ownerId !== null) return false
   const offer = await prisma.offer.findUnique({ where: { id: offerId }, include: { store: true } })
   if (!offer) return false
   const price = numReq(offer.price)

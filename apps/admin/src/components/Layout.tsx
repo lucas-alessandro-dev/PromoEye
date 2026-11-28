@@ -1,21 +1,24 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router'
-import { daysUntilBlackFriday } from '@promoeye/shared'
+import { ROLE_LABEL, daysUntilBlackFriday, type Capability } from '@promoeye/shared'
 import { useAuth } from '../context/auth'
 import { useRun } from '../context/run'
 import { useNow } from '../lib/hooks'
-import { formatClock } from '../lib/format'
+import { formatClock, formatDate } from '../lib/format'
 
-const NAV = [
+/** Cada seção some do menu de quem não tem a permissão (o servidor também recusa). */
+const NAV: { to: string; label: string; end?: boolean; cap?: Capability | 'account' }[] = [
   { to: '/', label: 'Painel', end: true },
   { to: '/itens', label: 'Itens' },
   { to: '/ofertas', label: 'Ofertas' },
-  { to: '/lojas', label: 'Lojas' },
-  { to: '/catalogo', label: 'Catálogo' },
-  { to: '/alertas', label: 'Alertas' },
-  { to: '/whatsapp', label: 'WhatsApp' },
-  { to: '/telegram', label: 'Telegram' },
-  { to: '/configuracoes', label: 'Configurações' },
+  { to: '/lojas', label: 'Lojas', cap: 'stores' },
+  { to: '/catalogo', label: 'Catálogo', cap: 'catalog' },
+  { to: '/alertas', label: 'Alertas', cap: 'alerts' },
+  { to: '/whatsapp', label: 'WhatsApp', cap: 'whatsapp' },
+  { to: '/telegram', label: 'Telegram', cap: 'telegram' },
+  { to: '/usuarios', label: 'Usuários', cap: 'users' },
+  { to: '/configuracoes', label: 'Configurações', cap: 'settings' },
+  { to: '/conta', label: 'Minha conta', cap: 'account' },
 ]
 
 function Brand() {
@@ -32,9 +35,11 @@ function Brand() {
 }
 
 function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
+  const { can, user } = useAuth()
+  const shown = NAV.filter((n) => !n.cap || (n.cap === 'account' ? Boolean(user) : can(n.cap)))
   return (
     <ul className="nav-list">
-      {NAV.map((n) => (
+      {shown.map((n) => (
         <li key={n.to}>
           <NavLink to={n.to} end={n.end} className={({ isActive }) => `nav-link${isActive ? ' is-active' : ''}`} onClick={onNavigate}>
             {n.label}
@@ -63,10 +68,20 @@ function BlackFridayCountdown() {
 }
 
 export function RunButton() {
+  const { can } = useAuth()
   const { phase, start, startedAt } = useRun()
   const running = phase === 'running' || phase === 'starting'
   const now = useNow(running)
   const elapsed = startedAt ? now - startedAt : 0
+
+  // Coleta é uma por vez para o servidor inteiro: só o admin dispara.
+  if (!can('collect')) {
+    return running ? (
+      <p className="run-control muted small" aria-live="polite">
+        <span className="spinner" aria-hidden="true" /> Coleta em andamento… {phase === 'running' ? formatClock(elapsed) : ''}
+      </p>
+    ) : null
+  }
 
   return (
     <div className="run-control">
@@ -87,8 +102,63 @@ export function RunButton() {
   )
 }
 
+/** Faixa no topo: a amostra para quem não entrou; a validade para a conta de teste. */
+function AccessBanner() {
+  const { user, role, setWantsLogin } = useAuth()
+  if (role === 'GUEST') {
+    return (
+      <div className="notice notice-info access-banner" role="status">
+        <p>
+          <strong>Você está vendo a amostra da PromoEye.</strong> São os itens que a PromoEye acompanha nas lojas, só para olhar.
+          Com uma conta você cadastra os seus itens e acompanha o preço deles.
+        </p>
+        <button type="button" className="btn btn-sm btn-primary" onClick={() => setWantsLogin(true)}>
+          Entrar
+        </button>
+      </div>
+    )
+  }
+  if (user?.role === 'USER') {
+    return (
+      <div className="notice notice-info access-banner" role="status">
+        <p>
+          <strong>Conta de teste</strong>
+          {user.accessUntil ? ` até ${formatDate(user.accessUntil)}` : ''}: até {user.items.limit} itens e{' '}
+          {user.previewsPerHour} testes de busca por hora. Para acompanhar mais itens, fale com a PromoEye sobre a conta VIP.
+        </p>
+      </div>
+    )
+  }
+  return null
+}
+
+function SidebarUser() {
+  const { user, role, logout, setWantsLogin } = useAuth()
+  if (!user) {
+    return (
+      <>
+        <p className="sidebar-user">{role ? ROLE_LABEL[role] : ''}</p>
+        <button type="button" className="sidebar-link" onClick={() => setWantsLogin(true)}>
+          Entrar
+        </button>
+      </>
+    )
+  }
+  return (
+    <>
+      <p className="sidebar-user" title={user.email}>
+        {user.name}
+        <span className="sidebar-role">{ROLE_LABEL[user.role]}</span>
+      </p>
+      <button type="button" className="sidebar-link" onClick={() => void logout()}>
+        Sair
+      </button>
+    </>
+  )
+}
+
 export function Layout() {
-  const { user, logout } = useAuth()
+  const { user, logout, setWantsLogin } = useAuth()
   const [menuOpen, setMenuOpen] = useState(false)
   const location = useLocation()
 
@@ -108,15 +178,10 @@ export function Layout() {
           <NavLinks />
         </nav>
         <div className="sidebar-bottom">
-          <p className="sidebar-user" title={user?.email}>
-            {user?.name}
-          </p>
           <a className="sidebar-link" href="/" target="_blank" rel="noopener">
             Ver vitrine
           </a>
-          <button type="button" className="sidebar-link" onClick={() => void logout()}>
-            Sair
-          </button>
+          <SidebarUser />
         </div>
       </aside>
 
@@ -146,14 +211,21 @@ export function Layout() {
               <a className="nav-link" href="/" target="_blank" rel="noopener">
                 Ver vitrine
               </a>
-              <button type="button" className="nav-link" onClick={() => void logout()}>
-                Sair ({user?.name})
-              </button>
+              {user ? (
+                <button type="button" className="nav-link" onClick={() => void logout()}>
+                  Sair ({user.name})
+                </button>
+              ) : (
+                <button type="button" className="nav-link" onClick={() => setWantsLogin(true)}>
+                  Entrar
+                </button>
+              )}
             </div>
           </nav>
         )}
 
         <main id="main" className="content" tabIndex={-1}>
+          <AccessBanner />
           <Outlet />
         </main>
       </div>

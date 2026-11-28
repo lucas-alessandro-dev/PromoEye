@@ -15,7 +15,8 @@ const include = { offer: { include: { store: { select: { name: true } } } } } as
 export async function messageRoutes(app: FastifyInstance) {
   app.addHook('preHandler', app.authenticate)
 
-  app.get('/messages', async (request, reply) => {
+  // A fila dos grupos (WhatsApp e Telegram) é do negócio: só o admin.
+  app.get('/messages', { preHandler: app.requireCap('whatsapp') }, async (request, reply) => {
     // Filtro inválido é 400, não 500.
     const query = parse(
       z.object({ status: z.enum(MESSAGE_STATUSES).optional(), channel: z.enum(MESSAGE_CHANNELS).optional() }),
@@ -34,7 +35,7 @@ export async function messageRoutes(app: FastifyInstance) {
     return rows.map(messageDTO)
   })
 
-  app.patch<{ Params: { id: string } }>('/messages/:id', async (request, reply) => {
+  app.patch<{ Params: { id: string } }>('/messages/:id', { preHandler: app.requireCap('whatsapp') }, async (request, reply) => {
     const input = parse(messageUpdateInput, request.body, reply)
     if (!input) return reply
     const exists = await prisma.outboundMessage.findUnique({ where: { id: request.params.id } })
@@ -64,7 +65,7 @@ export async function messageRoutes(app: FastifyInstance) {
   })
 
   /** "Enviar agora": manda na hora pelo canal da mensagem, sem esperar a fila nem o horário de silêncio. */
-  app.post<{ Params: { id: string } }>('/messages/:id/send', async (request, reply) => {
+  app.post<{ Params: { id: string } }>('/messages/:id/send', { preHandler: app.requireCap('whatsapp') }, async (request, reply) => {
     const exists = await prisma.outboundMessage.findUnique({ where: { id: request.params.id } })
     if (!exists) return reply.code(404).send({ error: 'Mensagem não encontrada.' })
     const isTelegram = exists.channel === 'telegram'
@@ -87,9 +88,9 @@ export async function messageRoutes(app: FastifyInstance) {
     return messageDTO(updated)
   })
 
-  app.get('/settings', async () => getSettingsDTO())
+  app.get('/settings', { preHandler: app.requireCap('settings') }, async () => getSettingsDTO())
 
-  app.put('/settings', async (request, reply) => {
+  app.put('/settings', { preHandler: app.requireCap('settings') }, async (request, reply) => {
     const input = parse(settingsInput, request.body, reply)
     if (!input) return reply
     return saveSettings(input)

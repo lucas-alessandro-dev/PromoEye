@@ -11,7 +11,7 @@ const HOUR = 3_600_000
 
 /** Bot, grupo e regras do envio automático (página Telegram do painel). */
 export async function telegramRoutes(app: FastifyInstance) {
-  app.addHook('preHandler', app.authenticate)
+  app.addHook('preHandler', app.requireCap('telegram'))
 
   const fail = (reply: FastifyReply, err: unknown) => {
     if (err instanceof TelegramError) return reply.code(502).send({ error: err.message })

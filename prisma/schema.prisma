@@ -15,14 +15,32 @@ datasource db {
 
 // ── Acesso ao painel ─────────────────────────────────────────────────────────
 
+/// O que cada papel pode fazer está em packages/shared/src/access.ts.
+enum UserRole {
+  ADMIN // a PromoEye: tudo, inclusive os itens da amostra e os usuários
+  VIP // cliente: cadastra e acompanha os próprios itens
+  USER // conta comum, de teste: poucos itens, só para conhecer
+}
+
 model AdminUser {
   id           String         @id @default(cuid())
   email        String         @unique
   name         String
   passwordHash String
+  /// Contas antigas viraram ADMIN na migração; as novas nascem USER.
+  role         UserRole       @default(USER)
+  /// Desligada: não entra, e os itens dela param de ser coletados.
+  active       Boolean        @default(true)
+  /// Teto de itens só desta conta. null = o do plano (access.ts).
+  itemLimit    Int?
+  /// Fim do acesso (contas de teste). null = sem validade.
+  accessUntil  DateTime?
+  /// Anotação do admin (plano combinado, contato…).
+  notes        String?
   createdAt    DateTime       @default(now())
   lastLoginAt  DateTime?
   sessions     AdminSession[]
+  items        WatchItem[]
 }
 
 model AdminSession {
@@ -102,11 +120,17 @@ model WatchItem {
   sortOrder      Int            @default(100)
   notes          String?
   lastRunAt      DateTime?
+  /// null = item da PromoEye: a amostra, que aparece na vitrine, no grupo de
+  /// WhatsApp e nos alertas por e-mail. Com dono, o item é só do cliente.
+  ownerId        String?
+  owner          AdminUser?     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
   offers         Offer[]
   snapshots      ItemSnapshot[]
   alerts         PriceAlert[]
+
+  @@index([ownerId])
 }
 
 // ── Catálogo ────────────────────────────────────────────────────────────────

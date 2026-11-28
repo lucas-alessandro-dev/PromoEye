@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { formatBRL, watchItemInput, type PreviewResult, type PreviewRow, type StoreDTO, type WatchItemDTO } from '@promoeye/shared'
+import { formatBRL, watchItemInput, type PreviewResult, type PreviewRow, type StoreDTO, type UserDTO, type WatchItemDTO } from '@promoeye/shared'
 import { ApiError, api, errorMessage } from '../api'
+import { useAuth } from '../context/auth'
 import { useToast } from '../context/toast'
 import { useLoad, useTitle } from '../lib/hooks'
 import { formatDuration, moneyInput } from '../lib/format'
-import { ChipsInput, Switch, TextArea, TextField } from '../components/Fields'
+import { ChipsInput, SelectField, Switch, TextArea, TextField } from '../components/Fields'
 import { ConfirmModal } from '../components/Modal'
 import { Thumb } from '../components/Deal'
-import { ErrorBox, Loading } from '../components/States'
+import { Empty, ErrorBox, Loading } from '../components/States'
 
 interface FormState {
   name: string
@@ -22,6 +23,8 @@ interface FormState {
   category: string
   active: boolean
   notes: string
+  /** Só o admin escolhe: '' = PromoEye (a amostra, na vitrine), ou o id de um cliente. */
+  ownerId: string
 }
 
 const EMPTY: FormState = {
@@ -36,6 +39,7 @@ const EMPTY: FormState = {
   category: '',
   active: true,
   notes: '',
+  ownerId: '',
 }
 
 const money = (n: number | null) => (n === null ? '' : String(n).replace('.', ','))
@@ -53,6 +57,7 @@ function fromDTO(i: WatchItemDTO): FormState {
     category: i.category ?? '',
     active: i.active,
     notes: i.notes ?? '',
+    ownerId: i.ownerId ?? '',
   }
 }
 
@@ -62,8 +67,9 @@ const FIELD_MESSAGES: Record<string, string> = {
   minDiscountPct: 'Use um número de 0 a 95, sem o %',
 }
 
-function toRaw(f: FormState) {
+function toRaw(f: FormState, withOwner = false) {
   return {
+    ...(withOwner ? { ownerId: f.ownerId || null } : {}),
     name: f.name,
     query: f.query,
     mustInclude: f.mustInclude,
@@ -95,9 +101,12 @@ export function ItemForm() {
   useTitle(editing ? 'Editar item' : 'Novo item')
   const navigate = useNavigate()
   const { toast } = useToast()
+  const { can, user, refresh } = useAuth()
+  const admin = can('items.all')
 
   const stores = useLoad(() => api.stores(), [])
   const item = useLoad(() => (id ? api.item(id) : Promise.resolve(null)), [id])
+  const users = useLoad(() => (can('users') ? api.users() : Promise.resolve([] as UserDTO[])), [])
 
   const [form, setForm] = useState<FormState>(EMPTY)
   const [errors, setErrors] = useState<Errors>({})
@@ -120,7 +129,7 @@ export function ItemForm() {
 
   const save = async () => {
     setFormError(null)
-    const parsed = watchItemInput.safeParse(toRaw(form))
+    const parsed = watchItemInput.safeParse(toRaw(form, admin))
     if (!parsed.success) {
       setErrors(issuesToErrors(parsed.error.issues))
       setFormError('Confira os campos marcados.')
@@ -130,7 +139,14 @@ export function ItemForm() {
     setSaving(true)
     try {
       const saved = id ? await api.updateItem(id, parsed.data) : await api.createItem(parsed.data)
-      toast(id ? 'Item salvo.' : 'Item criado. Ele entra na próxima coleta, ou clique em “Buscar este”.')
+      toast(
+        id
+          ? 'Item salvo.'
+          : can('collect')
+            ? 'Item criado. Ele entra na próxima coleta, ou clique em “Buscar este”.'
+            : 'Item criado. Ele entra na próxima coleta, que roda sozinha.'
+      )
+      if (!id) void refresh()
       navigate(`/itens/${saved.id}`)
     } catch (err) {
       if (err instanceof ApiError && err.issues.length) setErrors(issuesToErrors(err.issues))
@@ -169,6 +185,7 @@ export function ItemForm() {
     try {
       await api.deleteItem(id)
       toast('Item excluído.')
+      void refresh()
       navigate('/itens')
     } catch (err) {
       toast(errorMessage(err), 'danger')
@@ -178,6 +195,22 @@ export function ItemForm() {
 
   if (editing && item.loading && !item.data) return <Loading />
   if (editing && item.error && !item.data) return <ErrorBox error={item.error} onRetry={item.reload} />
+  if (editing && item.data && !item.data.canEdit) {
+    return (
+      <Empty title="Este item não é seu para editar" action={<Link to={`/itens/${item.data.id}`}>Ver o item</Link>}>
+        {item.data.ownerId === null ? 'É da amostra da PromoEye: dá para ver o histórico, mas não mudar.' : 'Só o dono do item pode mudar.'}
+      </Empty>
+    )
+  }
+  const limit = user?.items.limit ?? null
+  if (!editing && !admin && limit !== null && (user?.items.count ?? 0) >= limit) {
+    return (
+      <Empty title={`Sua conta já acompanha ${limit} ${limit === 1 ? 'item' : 'itens'}`} action={<Link to="/itens">Ver meus itens</Link>}>
+        Apague ou troque um item para cadastrar outro. Para acompanhar mais, fale com a PromoEye sobre a conta VIP.
+      </Empty>
+    )
+  }
+  const showcase = admin && !form.ownerId
 
   return (
     <div className="page">
@@ -211,7 +244,7 @@ export function ItemForm() {
             onChange={(e) => set('name', e.target.value)}
             error={errors.name}
             placeholder="iPhone 16 128GB"
-            hint="Como o item aparece na vitrine e nas mensagens."
+            hint={showcase ? 'Como o item aparece na vitrine e nas mensagens.' : 'Como o item aparece no seu painel.'}
             maxLength={120}
           />
           <TextField
@@ -266,7 +299,7 @@ export function ItemForm() {
             onChange={(e) => set('targetPrice', e.target.value)}
             error={errors.targetPrice}
             placeholder="3999,90"
-            hint="Abaixo dele vira promoção na hora, com aviso no WhatsApp."
+            hint={showcase ? 'Abaixo dele vira promoção na hora, com aviso no WhatsApp.' : 'Abaixo dele a oferta vira promoção na hora.'}
           />
           <TextField
             label="Desconto real mínimo (%)"
@@ -315,6 +348,26 @@ export function ItemForm() {
             )}
           </fieldset>
 
+          {admin && (
+            <div className="span-2">
+              <SelectField
+                label="De quem é o item"
+                value={form.ownerId}
+                onChange={(e) => set('ownerId', e.target.value)}
+                hint="PromoEye = a amostra: aparece na vitrine, no grupo de WhatsApp e nos alertas. Item de cliente é só dele."
+              >
+                <option value="">PromoEye (amostra da vitrine)</option>
+                {(users.data ?? [])
+                  .filter((u) => u.role !== 'ADMIN' || u.id === form.ownerId)
+                  .map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name} ({u.email})
+                    </option>
+                  ))}
+              </SelectField>
+            </div>
+          )}
+
           <div className="span-2">
             <TextArea label="Notas (opcional)" value={form.notes} onChange={(e) => set('notes', e.target.value)} rows={2} maxLength={2000} />
           </div>
@@ -323,7 +376,11 @@ export function ItemForm() {
               label="Acompanhar este item"
               checked={form.active}
               onChange={(v) => set('active', v)}
-              hint="Pausado, o item sai da coleta e da vitrine, mas o histórico fica guardado."
+              hint={
+                showcase
+                  ? 'Pausado, o item sai da coleta e da vitrine, mas o histórico fica guardado.'
+                  : 'Pausado, o item sai da coleta, mas o histórico fica guardado.'
+              }
             />
           </div>
         </div>
@@ -335,9 +392,11 @@ export function ItemForm() {
         )}
 
         <div className="form-actions">
-          <button type="button" className="btn btn-accent" onClick={() => void runPreview()} disabled={previewing}>
-            {previewing ? 'Testando…' : 'Testar busca'}
-          </button>
+          {can('items.preview') && (
+            <button type="button" className="btn btn-accent" onClick={() => void runPreview()} disabled={previewing}>
+              {previewing ? 'Testando…' : 'Testar busca'}
+            </button>
+          )}
           <span className="spacer" />
           {editing && (
             <button type="button" className="btn btn-ghost btn-danger-text" onClick={() => setConfirmDelete(true)}>
@@ -358,6 +417,7 @@ export function ItemForm() {
         <p className="muted">
           Busca agora nas lojas com os termos acima, sem gravar nada, e mostra o que entra e o que fica de fora — com o motivo.
           Use para afinar os termos antes de salvar.
+          {user?.previewsPerHour ? ` Sua conta tem ${user.previewsPerHour} testes por hora.` : ''}
         </p>
         <div aria-live="polite">
           {previewing && <Loading label="Buscando nas lojas… leva de 5 a 15 segundos." />}

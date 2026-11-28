@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { manualOfferInput, type OfferDTO, type StoreDTO, type WatchItemDTO } from '@promoeye/shared'
 import { ApiError, api, errorMessage } from '../api'
+import { useAuth } from '../context/auth'
 import { moneyInput } from '../lib/format'
 import { SelectField, TextField } from './Fields'
 import { Modal } from './Modal'
@@ -39,6 +40,8 @@ export function ManualOfferModal({
   // sem credencial da API (setupNeeded) também é manual por enquanto.
   const manual = (s: StoreDTO) => s.adapter === 'MANUAL' || Boolean(s.setupNeeded)
   const sortedStores = [...stores].sort((a, b) => Number(manual(b)) - Number(manual(a)))
+  // Link de afiliado colado é do negócio: só o admin vê o campo (o servidor ignora dos demais).
+  const affiliate = useAuth().can('offers.affiliate')
   const [form, setForm] = useState({
     watchItemId: defaultItemId ?? items[0]?.id ?? '',
     storeId: sortedStores[0]?.id ?? '',
@@ -109,7 +112,8 @@ export function ManualOfferModal({
     >
       <p>
         Mercado Livre, Magazine Luiza e Casas Bahia bloqueiam robôs, então o PromoEye não busca nelas sozinho. Achou uma
-        promoção lá? Cole aqui com o seu link de afiliado. O preço não se atualiza sozinho: oculte ou exclua quando acabar.
+        promoção lá? Cole aqui{affiliate ? ' com o seu link de afiliado' : ''}. O preço não se atualiza sozinho: oculte ou exclua
+        quando acabar.
       </p>
       {items.length === 0 ? (
         <p className="state-error-inline">Crie um item acompanhado antes de adicionar ofertas.</p>
@@ -144,6 +148,7 @@ export function ManualOfferModal({
           <div className="span-2">
             <TextField label="Link do produto" type="url" inputMode="url" placeholder="https://" value={form.url} onChange={set('url')} error={errors.url} />
           </div>
+          {affiliate && (
           <div className="span-2">
             <TextField
               label="Link de afiliado (opcional)"
@@ -156,6 +161,7 @@ export function ManualOfferModal({
               hint="O clique na vitrine e no WhatsApp vai por este link."
             />
           </div>
+          )}
           <TextField label="Preço à vista" inputMode="decimal" placeholder="4199,90" value={form.price} onChange={set('price')} error={errors.price} />
           <TextField
             label="Preço “de” (opcional)"

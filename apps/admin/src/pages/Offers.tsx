@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import type { OfferDTO } from '@promoeye/shared'
+import type { OfferDTO, OwnerFilter, UserDTO } from '@promoeye/shared'
 import { api, errorMessage } from '../api'
+import { useAuth } from '../context/auth'
 import { useRun } from '../context/run'
 import { useToast } from '../context/toast'
 import { useDebounced, useLoad, useTitle } from '../lib/hooks'
@@ -16,7 +17,21 @@ export function Offers() {
   useTitle('Ofertas')
   const { version } = useRun()
   const { toast } = useToast()
+  const { can, user, role } = useAuth()
+  const admin = can('items.all')
   const [params, setParams] = useSearchParams()
+  // De quem são os itens: admin escolhe (todos, PromoEye, clientes, uma conta);
+  // cliente alterna entre os dele e a amostra; visitante só vê a amostra.
+  const ownerParam = params.get('owner') ?? ''
+  const owner: OwnerFilter | undefined = admin
+    ? ownerParam || undefined
+    : role === 'GUEST'
+      ? 'sample'
+      : ownerParam === 'sample' || ownerParam === 'mine'
+        ? ownerParam
+        : (user?.items.count ?? 0) > 0
+          ? 'mine'
+          : 'sample'
   const itemId = params.get('itemId') ?? ''
   const storeId = params.get('storeId') ?? ''
   const deals = params.get('deals') === '1'
@@ -30,12 +45,15 @@ export function Offers() {
   const [loadingMore, setLoadingMore] = useState(false)
   const [manualOpen, setManualOpen] = useState(false)
 
-  const items = useLoad(() => api.items(), [])
+  const items = useLoad(() => api.items(owner), [owner])
   const stores = useLoad(() => api.stores(), [])
+  const users = useLoad(() => (can('users') ? api.users() : Promise.resolve([] as UserDTO[])), [])
   const list = useLoad(
-    () => api.offers({ itemId, storeId, deals, hidden, fresh: !old, q: qDebounced, limit: PAGE, offset: 0 }),
-    [itemId, storeId, deals, hidden, old, qDebounced, version]
+    () => api.offers({ owner, itemId, storeId, deals, hidden, fresh: !old, q: qDebounced, limit: PAGE, offset: 0 }),
+    [owner, itemId, storeId, deals, hidden, old, qDebounced, version]
   )
+  const editableItems = (items.data ?? []).filter((i) => i.canEdit)
+  const canManual = can('offers.manual') && editableItems.length > 0
 
   useEffect(() => {
     if (list.data) {
@@ -62,7 +80,7 @@ export function Offers() {
   const loadMore = async () => {
     setLoadingMore(true)
     try {
-      const more = await api.offers({ itemId, storeId, deals, hidden, fresh: !old, q: qDebounced, limit: PAGE, offset: rows.length })
+      const more = await api.offers({ owner, itemId, storeId, deals, hidden, fresh: !old, q: qDebounced, limit: PAGE, offset: rows.length })
       setRows((r) => [...r, ...more.rows.filter((m) => !r.some((x) => x.id === m.id))])
       setTotal(more.total)
     } catch (err) {
@@ -79,12 +97,69 @@ export function Offers() {
           <h1>Ofertas</h1>
           <p className="lead">Tudo o que a coleta encontrou e passou nos filtros, da melhor pontuação para a pior.</p>
         </div>
-        <button type="button" className="btn btn-primary" onClick={() => setManualOpen(true)} disabled={!items.data || !stores.data}>
-          Adicionar oferta manual
-        </button>
+        {canManual && (
+          <button type="button" className="btn btn-primary" onClick={() => setManualOpen(true)} disabled={!items.data || !stores.data}>
+            Adicionar oferta manual
+          </button>
+        )}
       </header>
 
+      {!admin && role !== 'GUEST' && (
+        <div className="segmented" role="group" aria-label="De quem são os itens">
+          <button
+            type="button"
+            className="seg-btn"
+            aria-pressed={owner === 'mine'}
+            onClick={() => {
+              const next = new URLSearchParams(params)
+              next.set('owner', 'mine')
+              next.delete('itemId')
+              setParams(next, { replace: true })
+            }}
+          >
+            Meus itens
+          </button>
+          <button
+            type="button"
+            className="seg-btn"
+            aria-pressed={owner === 'sample'}
+            onClick={() => {
+              const next = new URLSearchParams(params)
+              next.set('owner', 'sample')
+              next.delete('itemId')
+              setParams(next, { replace: true })
+            }}
+          >
+            Amostra da PromoEye
+          </button>
+        </div>
+      )}
+
       <form className="card filters" role="search" onSubmit={(e) => e.preventDefault()}>
+        {admin && (
+          <SelectField
+            label="De quem"
+            value={ownerParam}
+            onChange={(e) => {
+              const next = new URLSearchParams(params)
+              if (e.target.value) next.set('owner', e.target.value)
+              else next.delete('owner')
+              next.delete('itemId')
+              setParams(next, { replace: true })
+            }}
+          >
+            <option value="">Todos os itens</option>
+            <option value="sample">PromoEye (amostra da vitrine)</option>
+            <option value="clients">Todos os clientes</option>
+            {(users.data ?? [])
+              .filter((u) => u.role !== 'ADMIN')
+              .map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name}
+                </option>
+              ))}
+          </SelectField>
+        )}
         <SelectField label="Item" value={itemId} onChange={(e) => setParam('itemId', e.target.value)}>
           <option value="">Todos os itens</option>
           {(items.data ?? []).map((i) => (
@@ -130,7 +205,9 @@ export function Offers() {
         <Empty title={deals ? 'Nenhuma promoção com esses filtros' : 'Nenhuma oferta com esses filtros'}>
           {deals
             ? 'Desmarque “Só promoções” para ver todos os anúncios acompanhados.'
-            : 'Crie itens em “Itens” e rode uma coleta para começar a ver ofertas aqui.'}
+            : can('items.own')
+              ? 'Crie itens em “Itens”: as ofertas aparecem aqui depois da próxima coleta.'
+              : 'Nada por aqui ainda.'}
         </Empty>
       )}
 
@@ -160,7 +237,7 @@ export function Offers() {
 
       {manualOpen && items.data && stores.data && (
         <ManualOfferModal
-          items={items.data}
+          items={editableItems}
           stores={stores.data}
           defaultItemId={itemId || undefined}
           onClose={() => setManualOpen(false)}

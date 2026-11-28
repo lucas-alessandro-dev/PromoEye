@@ -52,7 +52,7 @@ const csvCell = (v: string | number | null) => {
 }
 
 export async function alertAdminRoutes(app: FastifyInstance) {
-  app.addHook('preHandler', app.authenticate)
+  app.addHook('preHandler', app.requireCap('alerts'))
 
   app.get('/alerts', async (): Promise<AlertsDTO> => {
     const week = new Date(Date.now() - 7 * 86_400_000)

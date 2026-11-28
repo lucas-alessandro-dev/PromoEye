@@ -87,6 +87,7 @@ describe('configurações do Telegram', () => {
       affiliateDisclosure: 'Links de afiliado.',
       whatsapp: { groupInviteUrl: '', autoDraft: true },
       alerts: { enabled: true },
+      demoPanel: true,
     }
     expect(settingsInput.parse(app).telegram).toEqual({ inviteUrl: '' })
     for (const inviteUrl of [
