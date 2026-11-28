@@ -71,6 +71,9 @@ function StoreCard({ store: s, onSaved }: { store: StoreDTO; onSaved: (s: StoreD
   const [busy, setBusy] = useState(false)
   const [testOpen, setTestOpen] = useState(false)
   const isManual = s.adapter === 'MANUAL'
+  /** Automática, mas esperando credencial (Shopee sem SHOPEE_APP_ID/SECRET): age como manual. */
+  const waiting = !isManual && Boolean(s.setupNeeded)
+  const collects = !isManual && !waiting
   const dirty = (template.trim() || null) !== (s.affiliateTemplate ?? null)
 
   const sampleUrl = `https://${s.domain}/produto-exemplo/p`
@@ -117,6 +120,8 @@ function StoreCard({ store: s, onSaved }: { store: StoreDTO; onSaved: (s: StoreD
       <p className="store-status">
         {isManual ? (
           <Badge tone="neutral">sem coleta automática</Badge>
+        ) : waiting ? (
+          <Badge tone="warn">falta credencial</Badge>
         ) : failing ? (
           <Badge tone="warn">com erro</Badge>
         ) : s.lastOkAt ? (
@@ -126,10 +131,11 @@ function StoreCard({ store: s, onSaved }: { store: StoreDTO; onSaved: (s: StoreD
         )}{' '}
         <span className="muted small">
           {s.offerCount} {s.offerCount === 1 ? 'anúncio' : 'anúncios'}
-          {!isManual && <> · último sucesso {timeAgo(s.lastOkAt)}</>}
+          {collects && <> · último sucesso {timeAgo(s.lastOkAt)}</>}
         </span>
       </p>
-      {failing && s.lastError && (
+      {waiting && <p className="muted small">{s.setupNeeded}</p>}
+      {collects && failing && s.lastError && (
         <p className="store-error small">
           Último erro {timeAgo(s.lastErrorAt)}: {s.lastError}
         </p>
@@ -166,16 +172,25 @@ function StoreCard({ store: s, onSaved }: { store: StoreDTO; onSaved: (s: StoreD
               ? 'tag=seutag-20'
               : s.id === 'magalu'
                 ? 'https://www.magazinevoce.com.br/magazinesualoja{path}'
-                : 'tag=seutag ou https://rede…{url_encoded}'
+                : s.adapter === 'SHOPEE'
+                  ? 'deixe em branco: a API já traz o link'
+                  : 'tag=seutag ou https://rede…{url_encoded}'
           }
           error={templateError}
           hint={
-            <>
-              Três formas: um parâmetro como <code>tag=seutag-20</code> (anexado ao link do produto, é o caso da Amazon e do
-              Mercado Livre); um link da rede de afiliados com <code>{'{url_encoded}'}</code> no lugar do produto (Awin, Rakuten,
-              Lomadee); ou o endereço da sua loja de afiliado com <code>{'{path}'}</code> no lugar do caminho do produto
-              (Influenciador Magalu). Link colado em uma oferta vence este modelo.
-            </>
+            s.adapter === 'SHOPEE' ? (
+              <>
+                A API de afiliados da Shopee já devolve o seu link (<code>s.shopee.com.br/…</code>) em cada oferta coletada,
+                então este campo fica em branco. Sem a credencial, cole o link de afiliado em cada oferta manual da Shopee.
+              </>
+            ) : (
+              <>
+                Três formas: um parâmetro como <code>tag=seutag-20</code> (anexado ao link do produto, é o caso da Amazon e do
+                Mercado Livre); um link da rede de afiliados com <code>{'{url_encoded}'}</code> no lugar do produto (Awin, Rakuten,
+                Lomadee); ou o endereço da sua loja de afiliado com <code>{'{path}'}</code> no lugar do caminho do produto
+                (Influenciador Magalu). Link colado em uma oferta vence este modelo.
+              </>
+            )
           }
         />
         <p className="affiliate-preview small">
@@ -186,7 +201,7 @@ function StoreCard({ store: s, onSaved }: { store: StoreDTO; onSaved: (s: StoreD
           <button type="submit" className="btn btn-sm btn-primary" disabled={busy || !dirty || Boolean(templateError)}>
             Salvar modelo
           </button>
-          {!isManual && (
+          {collects && (
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => setTestOpen(true)}>
               Testar busca nesta loja
             </button>
@@ -202,6 +217,7 @@ function StoreCard({ store: s, onSaved }: { store: StoreDTO; onSaved: (s: StoreD
 /** Busca inicial do teste: "smart tv" dá zero em loja que não vende TV, e parece defeito. */
 const TEST_QUERY: Record<string, string> = {
   polishop: 'airfryer',
+  shopee: 'air fryer mondial',
 }
 
 function StoreTestModal({ store, onClose }: { store: StoreDTO; onClose: () => void }) {

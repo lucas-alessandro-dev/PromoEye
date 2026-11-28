@@ -35,8 +35,10 @@ export function ManualOfferModal({
   onClose: () => void
   onCreated: (o: OfferDTO) => void
 }) {
-  // Lojas manuais primeiro: é para elas que este formulário existe.
-  const sortedStores = [...stores].sort((a, b) => Number(b.adapter === 'MANUAL') - Number(a.adapter === 'MANUAL'))
+  // Lojas manuais primeiro: é para elas que este formulário existe. A Shopee
+  // sem credencial da API (setupNeeded) também é manual por enquanto.
+  const manual = (s: StoreDTO) => s.adapter === 'MANUAL' || Boolean(s.setupNeeded)
+  const sortedStores = [...stores].sort((a, b) => Number(manual(b)) - Number(manual(a)))
   const [form, setForm] = useState({
     watchItemId: defaultItemId ?? items[0]?.id ?? '',
     storeId: sortedStores[0]?.id ?? '',
@@ -132,7 +134,7 @@ export function ManualOfferModal({
             {sortedStores.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
-                {s.adapter === 'MANUAL' ? ' (manual)' : ''}
+                {manual(s) ? ' (manual)' : ''}
               </option>
             ))}
           </SelectField>

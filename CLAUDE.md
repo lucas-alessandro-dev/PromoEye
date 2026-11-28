@@ -32,13 +32,14 @@
 
 ### 3.2 Coletor
 - Minuto 05 de cada hora (`COLLECT_CRON`). Pico: `PEAK_FROM`, `PEAK_UNTIL`, `PEAK_EVERY_MIN` (no `ops/vps/compose.yml`: 26/11 18h → 29/11 0h, a cada 20 min).
-- Adaptadores: 16 lojas VTEX (API pública), Amazon (página de busca), KaBuM! (API do site). Mercado Livre, Magalu e Casas Bahia são **manuais**.
+- Adaptadores: 16 lojas VTEX (API pública), Amazon (página de busca), KaBuM! (API do site), Shopee (API oficial de afiliados, `adapters/shopee.ts`). Mercado Livre, Magalu e Casas Bahia são **manuais**.
+- Shopee: GraphQL `productOfferV2` assinado (SHA-256 de AppID + timestamp + corpo + segredo; `SHOPEE_APP_ID`/`SHOPEE_APP_SECRET`). Sem a credencial, a loja age como manual em tudo (coletor, painel, vitrine: `collectsAutomatically`). Marketplace: `soldByStore: false`; com "só confiáveis", só passa loja do Shopee Mall (`officialSeller`) cujo nome está na lista. Anúncio com opções de preços diferentes (`priceMax` > `price`) é descartado com o motivo. Sem "de", Pix, parcelas nem EAN. O `offerLink` da API vira o `affiliateUrl` da oferta só se ela não tem um (o colado à mão vence).
 - **Inegociável:** nunca contornar CAPTCHA, WAF ou bloqueio anti-robô. Bloqueou, registra e para naquela loja.
 
 ### 3.3 Catálogo (`Product`, `collector/catalog.ts`)
 - O produto nasce sozinho quando a loja informa um **EAN válido** (dígito verificador, fora dos prefixos de uso interno 02x/04x/2xx). Título parecido **nunca** junta anúncios.
 - Forma canônica do GTIN: 14 dígitos. Para mostrar, use `displayGtin`.
-- Ofertas sem EAN (Amazon, KaBuM!, manuais) são ligadas pelo painel. O EAN da loja vence na coleta seguinte.
+- Ofertas sem EAN (Amazon, KaBuM!, Shopee, manuais) são ligadas pelo painel. O EAN da loja vence na coleta seguinte.
 
 ### 3.4 Preço, Pix e cartão
 - `Offer.price` é a base do histórico, da pontuação e das comparações. **Não troque a base** (por exemplo, para o Pix): cria uma "queda" falsa no histórico e dispara promoção falsa no grupo.
@@ -93,12 +94,14 @@
 - Envio para grupo/canal do Telegram por bot (22/11/2026): fila própria, página no painel, aviso no Painel, clique `?c=tg`. Sem migração (`channel` já existia).
 - Convite do Telegram na vitrine (Configurações › Telegram): faixa da loja, rodapé, perguntas e alerta. O WhatsApp continua sendo o botão da barra; o Telegram só ocupa a barra sem convite do WhatsApp. Sem convite do Telegram, a vitrine fica como antes.
 - Polishop revisada (24/11/2026). Já era loja VTEX automática desde o início, com logo, EAN e marca. Agora também: Pix pela tabela de parcelas ("Preço no Pix", vale para todas as VTEX), outlet descartado, preço à vista no esgotado e teste do painel com "airfryer". A mensagem do grupo passou a dizer "no Pix"/"à vista" e "ou R$ Y no cartão", e o "de" igual ao cartão deixou de sair riscado. A loja vende quase só marca própria (Ichef, Polishop): só aparece na vitrine se um item vigiado casar com os títulos dela ("Airfryer", tudo junto).
+- Shopee (24/11/2026): adaptador `SHOPEE` pela API oficial de afiliados, migração `20261124180000_shopee_adapter` (só acrescenta o valor ao enum), loja no seed (`shopee`, ordem 100, só confiáveis). Painel › Lojas mostra "falta credencial" até haver `SHOPEE_APP_ID`/`SHOPEE_APP_SECRET`; a verificação de afiliados entende o link que vem da API. Escrito sem acesso à API real: o formato veio da documentação da Open API e só foi testado com respostas simuladas.
 
 ### Pendente (depende de decisão ou acesso do Lucas)
 - Contratar SMTP (Brevo/SES/Resend) e configurar SPF/DKIM no DNS de `promoeye.com.br` (zona na Hostinger).
 - Cadastrar e validar os afiliados reais (Amazon `tag`, redes para VTEX). Mercado Livre: modelo `matt_word`/`matt_tool` cadastrado em 19/11. Magalu (Influenciador Magalu): loja `https://www.magazinevoce.com.br/magazinepromoeye/`; o link de afiliado de cada oferta manual é o caminho do produto da Magalu depois desse endereço. Nunca colar uma URL inteira no modelo da loja: sem marcador, ela vira parâmetro e o link sai quebrado.
 - Ligar "Deixar o Google indexar" (o domínio definitivo já está no ar).
 - Telegram: criar o bot no @BotFather, pôr `TELEGRAM_BOT_TOKEN` no `.env` da VPS, adicionar o bot ao grupo/canal e escolher em Painel › Telegram. Colar o convite (`https://t.me/...`) em Configurações para ele aparecer na vitrine.
+- Shopee: o acesso à Open API depende de aprovação da Shopee (em 26/11 a página Abrir API dizia "não possui acesso" e o botão Aplicar estava desativado; pedido enviado em 26/11 pelo formulário de e-mail da Central de Ajuda do Afiliado, tema "cadastro / conta"; aguardando resposta. Pagamento e Fiscais já preenchidos). Aprovado, Aplicar gera AppID e Senha (= segredo); pôr `SHOPEE_APP_ID` e `SHOPEE_APP_SECRET` no `.env` da VPS e rodar "Testar busca nesta loja" (o primeiro teste confirma o formato da API). Conferir os nomes das lojas Mall que interessam (ex.: "Mondial Oficial") na lista de vendedores confiáveis. Falta o logo (`public/site/logos/shopee.svg`, pelo limpador).
 
 ### Depois da Black Friday
 - Fontes de dados autorizadas para escalar: feeds de redes de afiliados e parcerias (as grandes lojas bloqueiam robô).

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { normalizeGtin } from './gtin.js'
 import { isUrlWithoutMarker } from './affiliate.js'
+import type { StoreAdapterId } from './stores.js'
 
 /**
  * Contrato da API do painel (/api/admin/*). O servidor valida a entrada com
@@ -131,7 +132,12 @@ export interface StoreDTO {
   id: string
   name: string
   domain: string
-  adapter: 'VTEX' | 'KABUM' | 'AMAZON' | 'MANUAL'
+  adapter: StoreAdapterId
+  /**
+   * O que falta para a coleta automática funcionar (ex.: a credencial da API
+   * da Shopee). null = nada falta. Enquanto falta, a loja age como manual.
+   */
+  setupNeeded: string | null
   enabled: boolean
   sellerPolicy: 'OFFICIAL_ONLY' | 'ALL'
   affiliateTemplate: string | null

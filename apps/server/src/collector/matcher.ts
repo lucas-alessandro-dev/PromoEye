@@ -64,6 +64,12 @@ export function matchOffer(raw: RawOffer, rules: MatchRules): Verdict {
   if (raw.notNew && !wantedTerms(rules).has(normalize(raw.notNew))) {
     return { ok: false, reason: `não é novo (a loja marca como "${raw.notNew}")` }
   }
+  // Anúncio com opções de preços diferentes (Shopee): o menor pode ser de
+  // outra cor, voltagem ou do kit menor. Anunciar "por R$ X" seria prometer o
+  // que a loja não confirma para a opção que a pessoa quer.
+  if (raw.priceMax != null && raw.priceMax - raw.price >= 0.01) {
+    return { ok: false, reason: `o preço muda conforme a opção do anúncio (${raw.price.toFixed(2)} a ${raw.priceMax.toFixed(2)})` }
+  }
   if (rules.minPrice !== null && raw.price < rules.minPrice) {
     return { ok: false, reason: `abaixo do preço mínimo (${raw.price.toFixed(2)})` }
   }
@@ -76,6 +82,11 @@ export function sellerAllowed(raw: RawOffer, rules: SellerRules): Verdict {
   }
   if (rules.policy === 'ALL') return { ok: true }
   if (raw.soldByStore === true || raw.soldByStore === null) return { ok: true }
+  // O marketplace diz que a loja não é a oficial (fora do Shopee Mall): o nome
+  // "Samsung Store" bate com "samsung" na lista, mas qualquer um registra.
+  if (raw.officialSeller === false) {
+    return { ok: false, reason: `vendedor sem o selo de loja oficial do marketplace (${raw.sellerName ?? 'sem nome'})` }
+  }
   if (sellerMatches(raw.sellerName, rules.trustedSellers)) return { ok: true }
   return { ok: false, reason: `vendedor de marketplace fora da lista de confiáveis (${raw.sellerName ?? 'sem nome'})` }
 }

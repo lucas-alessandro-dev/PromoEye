@@ -3,6 +3,7 @@ import type { CollectorRun, Offer, OutboundMessage, Store, WatchItem } from '@pr
 import { publicUrl } from '../config.js'
 import { num, numReq } from '../lib/prisma.js'
 import { buildOutboundUrl, hasAffiliate } from './affiliate.js'
+import { setupNeeded } from '../collector/adapters/index.js'
 
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null)
 
@@ -75,6 +76,7 @@ export function storeDTO(s: Store & { _count?: { offers: number } }): StoreDTO {
     name: s.name,
     domain: s.domain,
     adapter: s.adapter,
+    setupNeeded: setupNeeded(s),
     enabled: s.enabled,
     sellerPolicy: s.sellerPolicy,
     affiliateTemplate: s.affiliateTemplate,

@@ -1,4 +1,4 @@
-import { applyAffiliateTemplate, type RunDTO } from '@promoeye/shared'
+import { applyAffiliateTemplate, type RunDTO, type StoreAdapterId } from '@promoeye/shared'
 
 const dateTime = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
 const timeOnly = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' })
@@ -52,10 +52,11 @@ export const RUN_STATUS: Record<RunDTO['status'], { label: string; tone: 'info' 
   FAILED: { label: 'Falhou', tone: 'danger' },
 }
 
-export const ADAPTER_LABEL: Record<'VTEX' | 'KABUM' | 'AMAZON' | 'MANUAL', string> = {
+export const ADAPTER_LABEL: Record<StoreAdapterId, string> = {
   VTEX: 'API pública VTEX',
   KABUM: 'API do KaBuM!',
   AMAZON: 'Página de busca',
+  SHOPEE: 'API de afiliados Shopee',
   MANUAL: 'Manual',
 }
 

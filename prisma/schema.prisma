@@ -43,6 +43,7 @@ enum StoreAdapter {
   VTEX // API pública de busca das lojas VTEX (Americanas, Carrefour, Brastemp…)
   KABUM // API JSON que o próprio site do KaBuM! usa
   AMAZON // página de busca da Amazon.com.br
+  SHOPEE // API oficial de afiliados da Shopee (precisa de SHOPEE_APP_ID/SECRET; sem eles, age como MANUAL)
   MANUAL // a loja bloqueia robôs: as ofertas entram à mão pelo painel
 }
 

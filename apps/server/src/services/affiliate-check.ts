@@ -3,6 +3,7 @@ import type { AffiliateCheckDTO, AffiliateCheckRow, AffiliateMode, CheckStatus }
 import { config } from '../config.js'
 import { prisma } from '../lib/prisma.js'
 import { buildOutboundUrl, isSafeOutbound } from './affiliate.js'
+import { shopeeCredentials } from '../collector/adapters/shopee.js'
 
 /**
  * Confere os links de afiliado antes que a Black Friday descubra o problema
@@ -33,6 +34,7 @@ const NETWORK_HOSTS = [
   'divulgador.magalu.com',
   'amzn.to',
   'onelink.me',
+  'shope.ee',
 ]
 
 const hostOf = (url: string): string | null => {
@@ -197,6 +199,45 @@ export function checkOfferLink(store: StoreLite, offer: { id: string; affiliateU
   return { ...row, messages: ['Link https para a loja ou uma rede conhecida.'] }
 }
 
+/**
+ * Shopee sem modelo na loja: o link de afiliado vem pronto da API de afiliados
+ * em cada oferta (`offerLink`). Sem a credencial, só o link colado à mão vale.
+ */
+export function checkShopeeStore(
+  store: StoreLite,
+  sample: { id: string; affiliateUrl: string } | null,
+  hasCredentials: boolean
+): AffiliateCheckRow {
+  if (!hasCredentials) {
+    return {
+      storeId: store.id,
+      storeName: store.name,
+      mode: 'none',
+      status: 'none',
+      messages: ['Sem a credencial da API de afiliados, a Shopee é manual: cole o seu link (s.shopee.com.br/…) em cada oferta.'],
+      sampleOfferId: null,
+      sampleUrl: null,
+      finalUrl: null,
+      hops: null,
+    }
+  }
+  if (!sample) {
+    return {
+      storeId: store.id,
+      storeName: store.name,
+      mode: 'offer',
+      status: 'warn',
+      messages: ['A API da Shopee devolve o seu link de afiliado em cada oferta, mas ainda não há oferta coletada para conferir.'],
+      sampleOfferId: null,
+      sampleUrl: null,
+      finalUrl: null,
+      hops: null,
+    }
+  }
+  const row = checkOfferLink(store, sample)
+  return row.status === 'ok' ? { ...row, messages: ['O link de afiliado vem pronto da API da Shopee em cada oferta.'] } : row
+}
+
 /** Segue até 6 redirecionamentos sem baixar a página. */
 export async function followRedirects(url: string, timeoutMs = 8000): Promise<{ finalUrl: string; hops: number; status: number }> {
   let current = url
@@ -257,6 +298,18 @@ export async function runAffiliateCheck(opts: { live: boolean }): Promise<Affili
   const stores = await prisma.store.findMany({ where: { enabled: true }, orderBy: { sortOrder: 'asc' } })
   const rows: AffiliateCheckRow[] = []
   for (const s of stores) {
+    if (s.adapter === 'SHOPEE' && !s.affiliateTemplate?.trim()) {
+      const withLink = await prisma.offer.findFirst({
+        where: { storeId: s.id, hidden: false, source: 'AUTO', affiliateUrl: { not: null } },
+        orderBy: { lastSeenAt: 'desc' },
+        select: { id: true, affiliateUrl: true },
+      })
+      const sample = withLink?.affiliateUrl ? { id: withLink.id, affiliateUrl: withLink.affiliateUrl } : null
+      let row = checkShopeeStore(s, sample, shopeeCredentials() !== null)
+      if (opts.live) row = await liveCheck(row, s, null)
+      rows.push(row)
+      continue
+    }
     const sample = await prisma.offer.findFirst({
       where: { storeId: s.id, hidden: false, affiliateUrl: null },
       orderBy: { lastSeenAt: 'desc' },
@@ -267,7 +320,8 @@ export async function runAffiliateCheck(opts: { live: boolean }): Promise<Affili
     rows.push(row)
   }
   const manual = await prisma.offer.findMany({
-    where: { affiliateUrl: { not: null }, hidden: false },
+    // As da Shopee coletadas pela API já estão na linha da loja (o link veio da API, não da mão).
+    where: { affiliateUrl: { not: null }, hidden: false, NOT: { source: 'AUTO', store: { adapter: 'SHOPEE' } } },
     include: { store: true },
     orderBy: { lastSeenAt: 'desc' },
     take: 60,

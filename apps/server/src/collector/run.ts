@@ -327,6 +327,8 @@ async function processItem(
           lowestPrice: raw.price,
           highestPrice: raw.price,
           lowestPriceAt: now,
+          // Link de afiliado que a fonte devolve pronto (API da Shopee).
+          ...(raw.affiliateUrl ? { affiliateUrl: raw.affiliateUrl } : {}),
           history: { create: { price: raw.price, listPrice: raw.listPrice, available: raw.available, at: now } },
         },
       })
@@ -350,6 +352,8 @@ async function processItem(
       where: { id: existing.id },
       data: {
         ...data,
+        // O link colado à mão no painel vence: o da fonte só entra se a oferta não tem nenhum.
+        ...(raw.affiliateUrl && !existing.affiliateUrl ? { affiliateUrl: raw.affiliateUrl } : {}),
         ...(changed ? { lastChangeAt: now } : {}),
         ...(raw.available && raw.price < lowest ? { lowestPrice: raw.price, lowestPriceAt: now } : {}),
         ...(raw.price > highest ? { highestPrice: raw.price } : {}),

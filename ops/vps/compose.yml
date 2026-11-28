@@ -69,6 +69,9 @@ services:
       # Alertas "me avise quando baixar" por e-mail. Vazio = desligados (o formulário some).
       SMTP_URL: ${SMTP_URL:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      # API de afiliados da Shopee. Os dois vazios = Shopee manual.
+      SHOPEE_APP_ID: ${SHOPEE_APP_ID:-}
+      SHOPEE_APP_SECRET: ${SHOPEE_APP_SECRET:-}
     networks:
       internal: {}
       whatsapp: {}

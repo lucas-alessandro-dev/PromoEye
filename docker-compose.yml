@@ -48,6 +48,8 @@ services:
       WAHA_API_KEY: ${WAHA_API_KEY:-}
       SMTP_URL: ${SMTP_URL:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      SHOPEE_APP_ID: ${SHOPEE_APP_ID:-}
+      SHOPEE_APP_SECRET: ${SHOPEE_APP_SECRET:-}
     ports:
       # Só para testar a imagem de produção no seu computador. A VPS usa ops/vps/compose.yml.
       - '127.0.0.1:${APP_PORT:-3010}:3000'

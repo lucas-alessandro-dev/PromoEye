@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { storeUpdateInput, type PreviewRow } from '@promoeye/shared'
 import { prisma } from '../../lib/prisma.js'
 import { parse } from '../../lib/validate.js'
-import { adapterFor } from '../../collector/adapters/index.js'
+import { adapterFor, setupNeeded } from '../../collector/adapters/index.js'
 import { storeContext } from '../../collector/run.js'
 import { storeDTO } from '../../services/dto.js'
 
@@ -44,7 +44,8 @@ export async function storeRoutes(app: FastifyInstance) {
     if (!store) return reply.code(404).send({ error: 'Loja não encontrada.' })
     const adapter = adapterFor(storeContext(store))
     if (!adapter) {
-      return { ok: false, count: 0, sample: [], message: 'Esta loja não tem coleta automática: as ofertas entram à mão.', tookMs: 0 }
+      const message = setupNeeded(store) ?? 'Esta loja não tem coleta automática: as ofertas entram à mão.'
+      return { ok: false, count: 0, sample: [], message, tookMs: 0 }
     }
     const started = Date.now()
     try {

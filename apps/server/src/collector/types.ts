@@ -1,3 +1,5 @@
+import type { StoreAdapterId } from '@promoeye/shared'
+
 /** Um anúncio como a loja devolveu, já traduzido para o nosso formato. */
 export interface RawOffer {
   externalId: string
@@ -33,6 +35,25 @@ export interface RawOffer {
    * null = nova ou a loja não informa.
    */
   notNew: string | null
+  /**
+   * Maior preço entre as opções do anúncio (cor, voltagem, tamanho, kit),
+   * quando a loja agrupa opções de preços diferentes num anúncio só (Shopee).
+   * Acima do `price`, não dá para saber qual opção custa o `price`: o filtro
+   * descarta. Ausente/null = um preço só.
+   */
+  priceMax?: number | null
+  /**
+   * Selo do próprio marketplace de que o vendedor é a loja oficial verificada
+   * (Shopee Mall). false = o marketplace diz que NÃO é; ausente/null = a loja
+   * não informa. Com a política "só confiáveis", false descarta mesmo que o
+   * nome bata com a lista (nome de loja oficial é fácil de imitar).
+   */
+  officialSeller?: boolean | null
+  /**
+   * Link de afiliado que a própria fonte devolve pronto (API de afiliados da
+   * Shopee). Grava na oferta só se ela ainda não tem um: o colado à mão vence.
+   */
+  affiliateUrl?: string | null
 }
 
 export interface SearchOptions {
@@ -49,6 +70,6 @@ export interface StoreContext {
   id: string
   name: string
   domain: string
-  adapter: 'VTEX' | 'KABUM' | 'AMAZON' | 'MANUAL'
+  adapter: StoreAdapterId
   config: Record<string, unknown>
 }

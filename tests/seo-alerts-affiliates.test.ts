@@ -3,7 +3,7 @@ import { alertSignupInput, parseMoneyInput } from '@promoeye/shared'
 import { breadcrumbLd, itemLd, jsonLdScript, productLd } from '../apps/server/src/lib/jsonld.js'
 import { alertMail, confirmMail, notifyDecision, RENOTIFY_MIN_MS, type BestOffer } from '../apps/server/src/services/alerts/rules.js'
 import { alertSignature, alertUrl, verifyAlertSignature } from '../apps/server/src/services/alerts/tokens.js'
-import { checkOfferLink, checkStoreTemplate } from '../apps/server/src/services/affiliate-check.js'
+import { checkOfferLink, checkShopeeStore, checkStoreTemplate } from '../apps/server/src/services/affiliate-check.js'
 
 // ── JSON-LD ─────────────────────────────────────────────────────────────────
 
@@ -190,5 +190,14 @@ describe('verificação dos links de afiliado', () => {
     expect(checkOfferLink(ml, { id: 'o', affiliateUrl: 'https://meli.la/abc123' }).status).toBe('ok')
     expect(checkOfferLink(ml, { id: 'o', affiliateUrl: 'http://meli.la/abc123' }).status).toBe('error')
     expect(checkOfferLink(ml, { id: 'o', affiliateUrl: 'https://bit.ly/x' }).status).toBe('warn')
+  })
+
+  it('Shopee: o link vem da API; sem credencial é manual; sem oferta ainda, aviso', () => {
+    const shopee = { id: 'shopee', name: 'Shopee', domain: 'shopee.com.br', affiliateTemplate: null }
+    expect(checkShopeeStore(shopee, null, false)).toMatchObject({ status: 'none', mode: 'none' })
+    expect(checkShopeeStore(shopee, null, true)).toMatchObject({ status: 'warn', mode: 'offer' })
+    const ok = checkShopeeStore(shopee, { id: 'o6', affiliateUrl: 'https://s.shopee.com.br/AbCdEf' }, true)
+    expect(ok).toMatchObject({ status: 'ok', mode: 'offer', sampleUrl: 'https://s.shopee.com.br/AbCdEf' })
+    expect(ok.messages[0]).toContain('API da Shopee')
   })
 })
