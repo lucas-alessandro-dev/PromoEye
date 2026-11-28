@@ -1,7 +1,9 @@
 /**
- * Cria (ou troca a senha de) um usuário do painel.
+ * Cria (ou troca a senha de) um ADMIN do painel — acesso total à PromoEye.
  *   npm run create-admin -- voce@exemplo.com "Seu Nome"
  * A senha é pedida no terminal, sem eco, e nunca vai para o histórico do shell.
+ * Com um e-mail que já existe, a conta vira admin (ativa e sem validade).
+ * Clientes VIP e contas de teste se criam no painel, em Usuários.
  */
 import argon2 from 'argon2'
 import { createInterface } from 'node:readline'
@@ -40,9 +42,9 @@ if (password.length < 12) {
 const passwordHash = await argon2.hash(password, { type: argon2.argon2id })
 const user = await prisma.adminUser.upsert({
   where: { email: email.toLowerCase() },
-  create: { email: email.toLowerCase(), name, passwordHash },
-  update: { passwordHash },
+  create: { email: email.toLowerCase(), name, passwordHash, role: 'ADMIN' },
+  update: { passwordHash, role: 'ADMIN', active: true, accessUntil: null },
 })
 await prisma.adminSession.deleteMany({ where: { userId: user.id } })
-console.log(`Pronto: ${user.email}. Entre em /painel.`)
+console.log(`Pronto: ${user.email} (admin). Entre em /painel.`)
 await prisma.$disconnect()

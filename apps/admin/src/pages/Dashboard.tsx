@@ -1,17 +1,34 @@
+import { useState } from 'react'
 import { Link } from 'react-router'
-import type { RunDTO, StoreDTO } from '@promoeye/shared'
+import type { OwnerFilter, RunDTO, StoreDTO } from '@promoeye/shared'
 import { timeAgo } from '@promoeye/shared'
 import { api } from '../api'
+import { useAuth } from '../context/auth'
 import { useRun } from '../context/run'
 import { useLoad, useTitle } from '../lib/hooks'
 import { ADAPTER_LABEL, RUN_STATUS, formatDateTime, formatDuration, formatTime } from '../lib/format'
 import { Badge, Flags, Price, Thumb } from '../components/Deal'
 import { Empty, ErrorBox, Loading } from '../components/States'
 
+/**
+ * Cliente vê os próprios itens; sem nenhum ainda (ou sem login), a amostra da
+ * PromoEye. O admin vê tudo. Mensagens, cliques e saúde das lojas são do admin.
+ */
+function useScope(): [OwnerFilter | undefined, (s: 'mine' | 'sample') => void, boolean] {
+  const { user, role } = useAuth()
+  const client = role === 'VIP' || role === 'USER'
+  const [pick, setPick] = useState<'mine' | 'sample' | null>(null)
+  if (role === 'ADMIN') return [undefined, setPick, false]
+  if (!client) return ['sample', setPick, false]
+  return [pick ?? ((user?.items.count ?? 0) > 0 ? 'mine' : 'sample'), setPick, true]
+}
+
 export function Dashboard() {
   useTitle('Painel')
+  const { can } = useAuth()
   const { version } = useRun()
-  const { data, error, loading, reload } = useLoad(() => api.dashboard(), [version])
+  const [scope, setScope, canSwitch] = useScope()
+  const { data, error, loading, reload } = useLoad(() => api.dashboard(scope), [version, scope])
 
   if (loading && !data) return <Loading />
   if (error && !data) return <ErrorBox error={error} onRetry={reload} />
@@ -20,15 +37,34 @@ export function Dashboard() {
   const { lastRun, nextRunAt, scheduleEnabled, peak, counts, topDeals, stores, whatsapp } = data
   const cadence = peak?.active ? `a cada ${peak.everyMin} min` : 'de hora em hora'
   const waDown = whatsapp.autoSend && whatsapp.state !== 'WORKING'
+  const admin = can('stats')
+  const sample = scope === 'sample'
 
   return (
     <div className="page">
       <header className="page-head">
         <div>
           <h1>Painel</h1>
-          <p className="lead">O que o PromoEye encontrou nas lojas confiáveis.</p>
+          <p className="lead">
+            {sample
+              ? 'A amostra: o que a PromoEye acompanha nas lojas confiáveis, conferido de hora em hora.'
+              : admin
+                ? 'O que o PromoEye encontrou nas lojas confiáveis.'
+                : 'O que o PromoEye encontrou para os seus itens nas lojas confiáveis.'}
+          </p>
         </div>
       </header>
+
+      {canSwitch && (
+        <div className="segmented" role="group" aria-label="De quem são os itens">
+          <button type="button" className="seg-btn" aria-pressed={scope === 'mine'} onClick={() => setScope('mine')}>
+            Meus itens
+          </button>
+          <button type="button" className="seg-btn" aria-pressed={scope === 'sample'} onClick={() => setScope('sample')}>
+            Amostra da PromoEye
+          </button>
+        </div>
+      )}
 
       {waDown && (
         <div className="notice notice-warn" role="alert">
@@ -44,7 +80,11 @@ export function Dashboard() {
       <div className="grid grid-3">
         <section className="card" aria-labelledby="h-last-run">
           <h2 id="h-last-run">Última coleta</h2>
-          {lastRun ? <RunSummary run={lastRun} /> : <p className="muted">Nenhuma coleta ainda. Clique em “Buscar agora”.</p>}
+          {lastRun ? (
+            <RunSummary run={lastRun} />
+          ) : (
+            <p className="muted">{can('collect') ? 'Nenhuma coleta ainda. Clique em “Buscar agora”.' : 'Nenhuma coleta ainda.'}</p>
+          )}
         </section>
 
         <section className="card" aria-labelledby="h-next">
@@ -68,11 +108,13 @@ export function Dashboard() {
                 : `Black Friday: a cada ${peak.everyMin} min de ${formatDateTime(peak.from)} a ${formatDateTime(peak.until)}.`}
             </p>
           ) : null}
-          {scheduleEnabled ? null : (
+          {scheduleEnabled ? null : can('collect') ? (
             <p className="muted">
               A busca automática está desligada neste servidor (<code>COLLECT_ENABLED=false</code>). “Buscar agora” continua
               funcionando.
             </p>
+          ) : (
+            <p className="muted">A busca automática está pausada no momento.</p>
           )}
         </section>
 
@@ -93,28 +135,33 @@ export function Dashboard() {
               <dt>Promoções agora</dt>
               <dd>{counts.deals}</dd>
             </div>
-            <div>
-              <dt>Mensagens para enviar</dt>
-              <dd>{counts.draftMessages > 0 ? <Link to="/whatsapp">{counts.draftMessages}</Link> : 0}</dd>
-            </div>
-            {(whatsapp.autoSend || counts.queuedMessages > 0) && (
-              <div>
-                <dt>Na fila do WhatsApp</dt>
-                <dd>{counts.queuedMessages}</dd>
-              </div>
+            {admin && (
+              <>
+                <div>
+                  <dt>Mensagens para enviar</dt>
+                  <dd>{counts.draftMessages > 0 ? <Link to="/whatsapp">{counts.draftMessages}</Link> : 0}</dd>
+                </div>
+                {(whatsapp.autoSend || counts.queuedMessages > 0) && (
+                  <div>
+                    <dt>Na fila do WhatsApp</dt>
+                    <dd>{counts.queuedMessages}</dd>
+                  </div>
+                )}
+                <div>
+                  <dt>Cliques em 7 dias</dt>
+                  <dd>{counts.clicks7d}</dd>
+                </div>
+              </>
             )}
-            <div>
-              <dt>Cliques em 7 dias</dt>
-              <dd>{counts.clicks7d}</dd>
-            </div>
           </dl>
+          <PlanNote />
         </section>
       </div>
 
       <section className="card" aria-labelledby="h-deals">
         <div className="card-head">
           <h2 id="h-deals">Melhores promoções agora</h2>
-          <Link to="/ofertas?deals=1">Ver todas as promoções</Link>
+          <Link to={`/ofertas?deals=1${scope ? `&owner=${scope}` : ''}`}>Ver todas as promoções</Link>
         </div>
         {topDeals.length ? (
           <ul className="deal-grid">
@@ -143,14 +190,32 @@ export function Dashboard() {
         )}
       </section>
 
-      <section className="card" aria-labelledby="h-stores">
-        <div className="card-head">
-          <h2 id="h-stores">Saúde das lojas</h2>
-          <Link to="/lojas">Configurar lojas</Link>
-        </div>
-        <StoreHealth stores={stores} />
-      </section>
+      {admin && (
+        <section className="card" aria-labelledby="h-stores">
+          <div className="card-head">
+            <h2 id="h-stores">Saúde das lojas</h2>
+            <Link to="/lojas">Configurar lojas</Link>
+          </div>
+          <StoreHealth stores={stores} />
+        </section>
+      )}
     </div>
+  )
+}
+
+/** Quantos itens a conta usa do plano, com o caminho para o próximo passo. */
+function PlanNote() {
+  const { user, role } = useAuth()
+  if (role === 'GUEST') {
+    return <p className="muted small">Com uma conta, você cadastra os seus itens e o PromoEye acompanha o preço deles nas lojas.</p>
+  }
+  if (!user || user.items.limit === null) return null
+  const left = Math.max(0, user.items.limit - user.items.count)
+  return (
+    <p className="muted small">
+      Sua conta: {user.items.count} de {user.items.limit} itens.{' '}
+      {left > 0 ? <Link to="/itens/novo">Cadastrar item</Link> : 'Para acompanhar mais, fale com a PromoEye.'}
+    </p>
   )
 }
 

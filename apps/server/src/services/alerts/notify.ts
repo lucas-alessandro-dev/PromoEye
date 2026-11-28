@@ -22,6 +22,8 @@ const offerWhere = (): Prisma.OfferWhereInput => ({
   hidden: false,
   available: true,
   store: { enabled: true },
+  // Como na vitrine: o preço de um produto vem só dos itens da PromoEye.
+  watchItem: { ownerId: null },
   OR: [{ source: 'MANUAL' }, { lastSeenAt: { gte: new Date(Date.now() - FRESH_MS) } }],
 })
 
@@ -55,7 +57,7 @@ export async function processAlerts(opts: { log?: (m: string) => void; now?: Dat
   const settings = await getSettings()
   const alerts = await prisma.priceAlert.findMany({
     where: { status: 'ACTIVE' },
-    include: { watchItem: { select: { id: true, name: true, slug: true, active: true } }, product: { select: { id: true, name: true, slug: true } } },
+    include: { watchItem: { select: { id: true, name: true, slug: true, active: true, ownerId: true } }, product: { select: { id: true, name: true, slug: true } } },
     orderBy: { createdAt: 'asc' },
     take: 20_000,
   })
@@ -67,7 +69,7 @@ export async function processAlerts(opts: { log?: (m: string) => void; now?: Dat
     if (notified >= MAX_PER_RUN) break
     const target = a.product
       ? { key: `p:${a.product.id}`, where: { productId: a.product.id }, name: a.product.name, url: `${publicUrl}/produtos/${a.product.slug}` }
-      : a.watchItem && a.watchItem.active
+      : a.watchItem && a.watchItem.active && a.watchItem.ownerId === null
         ? { key: `i:${a.watchItem.id}`, where: { watchItemId: a.watchItem.id }, name: a.watchItem.name, url: `${publicUrl}/ofertas/${a.watchItem.slug}` }
         : null
     if (!target) continue

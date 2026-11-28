@@ -1,14 +1,15 @@
-import { displayGtin, type MessageDTO, type OfferDTO, type RunDTO, type StoreDTO, type WatchItemDTO } from '@promoeye/shared'
+import { can, canEditItem, displayGtin, type MessageDTO, type OfferDTO, type RunDTO, type StoreDTO, type WatchItemDTO } from '@promoeye/shared'
 import type { CollectorRun, Offer, OutboundMessage, Store, WatchItem } from '@prisma/client'
 import { publicUrl } from '../config.js'
 import { num, numReq } from '../lib/prisma.js'
+import type { Viewer } from '../plugins/auth.js'
 import { buildOutboundUrl, hasAffiliate } from './affiliate.js'
 
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null)
 
 export type OfferWithRefs = Offer & {
   store: Store
-  watchItem: Pick<WatchItem, 'id' | 'name'>
+  watchItem: Pick<WatchItem, 'id' | 'name' | 'ownerId'>
   /** Inclua `product: { select: { slug: true } }` na consulta para o painel ganhar o link do catálogo. */
   product?: { slug: string } | null
   _count?: { clicks: number }
@@ -17,12 +18,17 @@ export type OfferWithRefs = Offer & {
 /** O `include` que dá tudo o que o offerDTO usa. */
 export const offerInclude = {
   store: true,
-  watchItem: { select: { id: true, name: true } },
+  watchItem: { select: { id: true, name: true, ownerId: true } },
   product: { select: { slug: true } },
   _count: { select: { clicks: true } },
 } as const
 
-export function offerDTO(o: OfferWithRefs): OfferDTO {
+/**
+ * `v` = quem vai ver. Link de afiliado colado e cliques são do negócio: só o
+ * admin recebe. Nas rotas que só o admin acessa, passe ADMIN_VIEWER.
+ */
+export function offerDTO(o: OfferWithRefs, v: Viewer): OfferDTO {
+  const admin = v.role === 'ADMIN'
   return {
     id: o.id,
     watchItemId: o.watchItemId,
@@ -50,10 +56,11 @@ export function offerDTO(o: OfferWithRefs): OfferDTO {
     productUrl: o.product ? `${publicUrl}/produtos/${o.product.slug}` : null,
     lowestPrice: numReq(o.lowestPrice),
     highestPrice: numReq(o.highestPrice),
-    affiliateUrl: o.affiliateUrl,
-    hasAffiliate: hasAffiliate({ affiliateUrl: o.affiliateUrl, template: o.store.affiliateTemplate }),
+    affiliateUrl: admin ? o.affiliateUrl : null,
+    hasAffiliate: admin ? hasAffiliate({ affiliateUrl: o.affiliateUrl, template: o.store.affiliateTemplate }) : false,
     hidden: o.hidden,
     pinned: o.pinned,
+    canEdit: can(v.role, 'offers.curate') && canEditItem(v, o.watchItem.ownerId),
     score: o.score,
     flags: o.flags,
     realDiscountPct: o.realDiscountPct,
@@ -61,7 +68,7 @@ export function offerDTO(o: OfferWithRefs): OfferDTO {
     firstSeenAt: o.firstSeenAt.toISOString(),
     lastSeenAt: o.lastSeenAt.toISOString(),
     lastChangeAt: o.lastChangeAt.toISOString(),
-    clicks: o._count?.clicks ?? 0,
+    clicks: admin ? (o._count?.clicks ?? 0) : 0,
   }
 }
 
@@ -69,7 +76,8 @@ export function outboundFor(o: Offer & { store: Pick<Store, 'affiliateTemplate'>
   return buildOutboundUrl(o.url, { affiliateUrl: o.affiliateUrl, template: o.store.affiliateTemplate, externalId: o.externalId })
 }
 
-export function storeDTO(s: Store & { _count?: { offers: number } }): StoreDTO {
+/** O modelo de afiliado da loja é do negócio: só o admin recebe. */
+export function storeDTO(s: Store & { _count?: { offers: number } }, v: Viewer): StoreDTO {
   return {
     id: s.id,
     name: s.name,
@@ -77,7 +85,7 @@ export function storeDTO(s: Store & { _count?: { offers: number } }): StoreDTO {
     adapter: s.adapter,
     enabled: s.enabled,
     sellerPolicy: s.sellerPolicy,
-    affiliateTemplate: s.affiliateTemplate,
+    affiliateTemplate: v.role === 'ADMIN' ? s.affiliateTemplate : null,
     trustNote: s.trustNote,
     lastOkAt: iso(s.lastOkAt),
     lastErrorAt: iso(s.lastErrorAt),
@@ -104,8 +112,9 @@ export function runDTO(r: CollectorRun): RunDTO {
 }
 
 export function itemDTO(
-  i: WatchItem,
-  extra: { best: (Offer & { store: Store }) | null; offerCount: number; dealCount: number }
+  i: WatchItem & { owner?: { name: string } | null },
+  extra: { best: (Offer & { store: Store }) | null; offerCount: number; dealCount: number },
+  v: Viewer
 ): WatchItemDTO {
   return {
     id: i.id,
@@ -120,9 +129,13 @@ export function itemDTO(
     storeIds: i.storeIds,
     category: i.category,
     active: i.active,
-    notes: i.notes,
+    // Anotação interna de quem edita: o visitante e o cliente não veem as notas da amostra.
+    notes: canEditItem(v, i.ownerId) ? i.notes : null,
     lastRunAt: iso(i.lastRunAt),
     createdAt: i.createdAt.toISOString(),
+    ownerId: i.ownerId,
+    ownerName: i.ownerId ? (i.owner?.name ?? null) : null,
+    canEdit: canEditItem(v, i.ownerId),
     best: extra.best
       ? {
           offerId: extra.best.id,

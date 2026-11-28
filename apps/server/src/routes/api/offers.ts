@@ -1,13 +1,36 @@
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { manualOfferInput, offerProductInput, offerUpdateInput } from '@promoeye/shared'
+import { can, canEditItem, canViewItem, manualOfferInput, offerProductInput, offerUpdateInput } from '@promoeye/shared'
 import { num, numReq, prisma, type Prisma } from '../../lib/prisma.js'
 import { parse } from '../../lib/validate.js'
 import { draftForBestDeal, FRESH_MS } from '../../collector/run.js'
 import { linkOffersToProducts } from '../../collector/catalog.js'
 import { messageDTO, offerDTO, offerInclude as include } from '../../services/dto.js'
+import { ADMIN_VIEWER, viewer } from '../../plugins/auth.js'
+import { scopeFromQuery } from '../../services/access.js'
+
+/**
+ * Oferta de um item que a pessoa pode ver (`edit`: e organizar). Responde
+ * 404/403 e devolve null quando não pode — oferta de item alheio é 404, para
+ * não confirmar que existe.
+ */
+async function offerFor(request: FastifyRequest, reply: FastifyReply, id: string, edit: boolean) {
+  const v = viewer(request)
+  const offer = await prisma.offer.findUnique({ where: { id }, include: { watchItem: { select: { ownerId: true } } } })
+  if (!offer || !canViewItem(v, offer.watchItem.ownerId)) {
+    reply.code(404).send({ error: 'Oferta não encontrada.' })
+    return null
+  }
+  if (edit && !canEditItem(v, offer.watchItem.ownerId)) {
+    reply.code(403).send({ error: 'Esta oferta é de um item que você não pode mudar.' })
+    return null
+  }
+  return offer
+}
 
 const listQuery = z.object({
+  /** De quem são os itens (packages/shared/src/access.ts › OwnerFilter). */
+  owner: z.string().trim().max(40).optional(),
   itemId: z.string().optional(),
   storeId: z.string().optional(),
   deals: z.enum(['0', '1']).optional(),
@@ -19,11 +42,14 @@ const listQuery = z.object({
 })
 
 export async function offerRoutes(app: FastifyInstance) {
-  app.addHook('preHandler', app.authenticate)
+  app.addHook('preHandler', app.identify)
 
-  app.get('/offers', async (request) => {
+  app.get('/offers', async (request, reply) => {
     const q = listQuery.parse(request.query)
-    const and: Prisma.OfferWhereInput[] = []
+    const items = scopeFromQuery(request, reply, q.owner)
+    if (!items) return reply
+    const v = viewer(request)
+    const and: Prisma.OfferWhereInput[] = [{ watchItem: items }]
     if (q.itemId) and.push({ watchItemId: q.itemId })
     if (q.storeId) and.push({ storeId: q.storeId })
     if (q.deals === '1') and.push({ isDeal: true })
@@ -43,14 +69,18 @@ export async function offerRoutes(app: FastifyInstance) {
       }),
       prisma.offer.count({ where }),
     ])
-    return { rows: rows.map(offerDTO), total }
+    return { rows: rows.map((o) => offerDTO(o, v)), total }
   })
 
-  app.patch<{ Params: { id: string } }>('/offers/:id', async (request, reply) => {
+  app.patch<{ Params: { id: string } }>('/offers/:id', { preHandler: app.requireCap('offers.curate') }, async (request, reply) => {
     const input = parse(offerUpdateInput, request.body, reply)
     if (!input) return reply
-    const exists = await prisma.offer.findUnique({ where: { id: request.params.id } })
-    if (!exists) return reply.code(404).send({ error: 'Oferta não encontrada.' })
+    const v = viewer(request)
+    const exists = await offerFor(request, reply, request.params.id, true)
+    if (!exists) return reply
+    // O link de afiliado é do negócio. O painel reenvia o atual em todo PATCH
+    // (fixar nunca apaga o link): de quem não é admin, o campo é ignorado.
+    if (!can(v.role, 'offers.affiliate')) input.affiliateUrl = undefined
     const updated = await prisma.offer.update({
       where: { id: exists.id },
       data: {
@@ -60,10 +90,12 @@ export async function offerRoutes(app: FastifyInstance) {
       },
       include,
     })
-    return offerDTO(updated)
+    return offerDTO(updated, v)
   })
 
-  app.delete<{ Params: { id: string } }>('/offers/:id', async (request, reply) => {
+  app.delete<{ Params: { id: string } }>('/offers/:id', { preHandler: app.requireCap('offers.curate') }, async (request, reply) => {
+    const exists = await offerFor(request, reply, request.params.id, true)
+    if (!exists) return reply
     // Rascunho (ou mensagem na fila) de uma oferta que não existe mais não deve
     // ir para o grupo. As já enviadas ficam (com offerId nulo) como histórico.
     await prisma.$transaction([
@@ -73,7 +105,8 @@ export async function offerRoutes(app: FastifyInstance) {
     return reply.code(204).send()
   })
 
-  app.get<{ Params: { id: string } }>('/offers/:id/history', async (request) => {
+  app.get<{ Params: { id: string } }>('/offers/:id/history', async (request, reply) => {
+    if (!(await offerFor(request, reply, request.params.id, false))) return reply
     const points = await prisma.pricePoint.findMany({
       where: { offerId: request.params.id },
       orderBy: { at: 'asc' },
@@ -87,15 +120,19 @@ export async function offerRoutes(app: FastifyInstance) {
    * o achado entra por aqui, com o link de afiliado gerado no programa da loja.
    * Recebe selos básicos na hora; os de histórico vêm nas próximas coletas.
    */
-  app.post('/offers/manual', async (request, reply) => {
+  app.post('/offers/manual', { preHandler: app.requireCap('offers.manual') }, async (request, reply) => {
     const input = parse(manualOfferInput, request.body, reply)
     if (!input) return reply
+    const v = viewer(request)
     const [item, store] = await Promise.all([
       prisma.watchItem.findUnique({ where: { id: input.watchItemId } }),
       prisma.store.findUnique({ where: { id: input.storeId } }),
     ])
-    if (!item) return reply.code(400).send({ error: 'Item não encontrado.' })
+    if (!item || !canViewItem(v, item.ownerId)) return reply.code(400).send({ error: 'Item não encontrado.' })
+    if (!canEditItem(v, item.ownerId)) return reply.code(403).send({ error: 'Você não pode adicionar ofertas a este item.' })
     if (!store) return reply.code(400).send({ error: 'Loja não encontrada.' })
+    // Link de afiliado colado: só o admin (o /ir/ usa o modelo da loja para os demais).
+    if (!can(v.role, 'offers.affiliate')) input.affiliateUrl = null
 
     const now = new Date()
     const externalId = `manual-${Buffer.from(input.url).toString('base64url').slice(-40)}`
@@ -139,9 +176,9 @@ export async function offerRoutes(app: FastifyInstance) {
         { offerId: offer.id, gtin: input.gtin, title: input.title, imageUrl: input.imageUrl, brand: null, modelRef: null, category: item.category },
       ])
       const linked = await prisma.offer.findUniqueOrThrow({ where: { id: offer.id }, include })
-      return reply.code(201).send(offerDTO(linked))
+      return reply.code(201).send(offerDTO(linked, v))
     }
-    return reply.code(201).send(offerDTO(offer))
+    return reply.code(201).send(offerDTO(offer, v))
   })
 
   /**
@@ -149,7 +186,7 @@ export async function offerRoutes(app: FastifyInstance) {
    * primeiro), ou desliga com { gtin: null }. Para anúncios sem EAN na busca
    * (Amazon, KaBuM!, manuais). Se a loja mandar EAN na próxima coleta, o dela vence.
    */
-  app.post<{ Params: { id: string } }>('/offers/:id/product', async (request, reply) => {
+  app.post<{ Params: { id: string } }>('/offers/:id/product', { preHandler: app.requireCap('catalog') }, async (request, reply) => {
     const input = parse(offerProductInput, request.body, reply)
     if (!input) return reply
     const offer = await prisma.offer.findUnique({ where: { id: request.params.id }, include: { watchItem: { select: { category: true } } } })
@@ -161,12 +198,15 @@ export async function offerRoutes(app: FastifyInstance) {
     } else {
       await prisma.offer.update({ where: { id: offer.id }, data: { productId: null, gtin: null } })
     }
-    return offerDTO(await prisma.offer.findUniqueOrThrow({ where: { id: offer.id }, include }))
+    return offerDTO(await prisma.offer.findUniqueOrThrow({ where: { id: offer.id }, include }), ADMIN_VIEWER)
   })
 
-  app.post<{ Params: { id: string } }>('/offers/:id/message', async (request, reply) => {
+  app.post<{ Params: { id: string } }>('/offers/:id/message', { preHandler: app.requireCap('whatsapp') }, async (request, reply) => {
     const offer = await prisma.offer.findUnique({ where: { id: request.params.id }, include: { watchItem: true } })
     if (!offer) return reply.code(404).send({ error: 'Oferta não encontrada.' })
+    if (offer.watchItem.ownerId !== null) {
+      return reply.code(400).send({ error: 'Só itens da PromoEye (a amostra da vitrine) vão para o grupo de WhatsApp.' })
+    }
     await draftForBestDeal(offer.watchItem, offer.id, { force: true })
     const msg = await prisma.outboundMessage.findFirst({
       where: { offerId: offer.id },

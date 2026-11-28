@@ -7,7 +7,7 @@ import { useTitle } from '../lib/hooks'
 
 export function Login() {
   useTitle('Entrar')
-  const { setUser, expired } = useAuth()
+  const { setUser, expired, demo, setWantsLogin } = useAuth()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -71,9 +71,19 @@ export function Login() {
             {busy ? 'Entrando…' : 'Entrar'}
           </button>
         </form>
-        <p className="muted small">
-          Sem conta? Crie a primeira no servidor com <code>npm run create-admin</code>.
-        </p>
+        {demo ? (
+          <p className="muted small">
+            Ainda não tem conta?{' '}
+            <button type="button" className="link-btn" onClick={() => setWantsLogin(false)}>
+              Veja a amostra do painel
+            </button>{' '}
+            e fale com a PromoEye para ter acesso.
+          </p>
+        ) : (
+          <p className="muted small">
+            Sem conta? Fale com a PromoEye. Primeira instalação: crie o admin no servidor com <code>npm run create-admin</code>.
+          </p>
+        )}
       </main>
     </div>
   )

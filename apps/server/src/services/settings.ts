@@ -28,6 +28,8 @@ export const DEFAULT_SETTINGS: SettingsInput = {
   alerts: {
     enabled: true,
   },
+  // Sem login, o /painel mostra os itens da PromoEye como amostra (só leitura).
+  demoPanel: true,
 }
 
 /**

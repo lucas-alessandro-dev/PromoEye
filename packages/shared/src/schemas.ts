@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { Role } from './access.js'
 import { normalizeGtin } from './gtin.js'
 
 /**
@@ -36,6 +37,12 @@ export const watchItemInput = z.object({
   category: z.string().trim().max(60).optional().nullable(),
   active: z.boolean().default(true),
   notes: z.string().trim().max(2000).optional().nullable(),
+  /**
+   * Dono do item. Só o admin escolhe: null = PromoEye (a amostra, que aparece
+   * na vitrine); um id = o item é daquele cliente. Ausente = não muda (na
+   * edição) ou PromoEye (na criação). Para os outros, o dono é sempre quem cria.
+   */
+  ownerId: z.string().trim().min(1).max(40).nullable().optional(),
 })
 export type WatchItemInput = z.infer<typeof watchItemInput>
 
@@ -55,6 +62,12 @@ export interface WatchItemDTO {
   notes: string | null
   lastRunAt: string | null
   createdAt: string
+  /** null = item da PromoEye (a amostra, que aparece na vitrine). */
+  ownerId: string | null
+  /** Nome do dono, para o admin. null na amostra. */
+  ownerName: string | null
+  /** Quem está vendo pode editar (e organizar as ofertas)? */
+  canEdit: boolean
   /** Resumo calculado: melhor oferta disponível agora. */
   best: {
     offerId: string
@@ -222,6 +235,8 @@ export interface OfferDTO {
   hasAffiliate: boolean
   hidden: boolean
   pinned: boolean
+  /** Quem está vendo pode organizar esta oferta (ocultar, fixar, excluir)? */
+  canEdit: boolean
   score: number
   flags: string[]
   realDiscountPct: number | null
@@ -547,6 +562,11 @@ export const settingsInput = z.object({
     /** Formulário "me avise quando baixar" na página do item. Só aparece com SMTP_URL no .env. */
     enabled: z.boolean(),
   }),
+  /**
+   * Quem abre o /painel sem login vê os itens da PromoEye como amostra, só
+   * para olhar (nada de editar, testar busca ou números do negócio).
+   */
+  demoPanel: z.boolean(),
 })
 export type SettingsInput = z.infer<typeof settingsInput>
 export type SettingsDTO = SettingsInput
@@ -563,4 +583,17 @@ export interface MeDTO {
   id: string
   email: string
   name: string
+  role: Role
+  /** Último instante de acesso (contas de teste). null = sem validade. */
+  accessUntil: string | null
+  /** Itens próprios e o teto do plano (null = sem limite). */
+  items: { count: number; limit: number | null }
+  /** "Testar busca" por hora. null = sem limite. */
+  previewsPerHour: number | null
+}
+
+/** O que o painel precisa saber antes do login. */
+export interface SessionInfoDTO {
+  /** Sem login, o painel mostra a amostra (Configurações › Painel de amostra). */
+  demo: boolean
 }

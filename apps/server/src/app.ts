@@ -20,6 +20,7 @@ import { productRoutes } from './routes/product.js'
 import { alertRoutes } from './routes/alerts.js'
 import { catalogRoutes } from './routes/api/catalog.js'
 import { alertAdminRoutes } from './routes/api/alerts.js'
+import { userRoutes } from './routes/api/users.js'
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
@@ -85,6 +86,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       await api.register(whatsappRoutes)
       await api.register(catalogRoutes)
       await api.register(alertAdminRoutes)
+      await api.register(userRoutes)
     },
     { prefix: '/api/admin' }
   )

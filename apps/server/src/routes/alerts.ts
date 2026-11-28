@@ -61,8 +61,9 @@ async function findTarget(kind: string, slug: string): Promise<AlertTarget | nul
     const p = await prisma.product.findUnique({ where: { slug }, select: { id: true, name: true } })
     return p ? { kind: 'product', id: p.id, name: p.name } : null
   }
-  const i = await prisma.watchItem.findUnique({ where: { slug }, select: { id: true, name: true, active: true } })
-  return i?.active ? { kind: 'item', id: i.id, name: i.name } : null
+  const i = await prisma.watchItem.findUnique({ where: { slug }, select: { id: true, name: true, active: true, ownerId: true } })
+  // Alerta por e-mail só para itens da vitrine (da PromoEye), nunca o de um cliente.
+  return i?.active && i.ownerId === null ? { kind: 'item', id: i.id, name: i.name } : null
 }
 
 function noStore(reply: FastifyReply): FastifyReply {

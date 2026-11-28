@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router'
-import { formatBRL, timeAgo } from '@promoeye/shared'
+import { formatBRL, timeAgo, type StoreDTO } from '@promoeye/shared'
 import { api } from '../api'
+import { useAuth } from '../context/auth'
 import { useRun } from '../context/run'
 import { useToast } from '../context/toast'
 import { useLoad, useTitle } from '../lib/hooks'
@@ -14,6 +15,7 @@ import { StepChart, type ChartPoint } from '../components/StepChart'
 export function ItemDetail() {
   const { id = '' } = useParams()
   const { version, start, phase } = useRun()
+  const { can } = useAuth()
   const { toast } = useToast()
   const [includeOld, setIncludeOld] = useState(false)
   const [manualOpen, setManualOpen] = useState(false)
@@ -21,7 +23,7 @@ export function ItemDetail() {
   const item = useLoad(() => api.item(id), [id, version])
   const snaps = useLoad(() => api.snapshots(id, 30), [id, version])
   const offers = useLoad(() => api.offers({ itemId: id, limit: 100, fresh: !includeOld, hidden: true }), [id, version, includeOld])
-  const stores = useLoad(() => api.stores(), [])
+  const stores = useLoad(() => (can('offers.manual') ? api.stores() : Promise.resolve([] as StoreDTO[])), [])
   useTitle(item.data?.name ?? 'Item')
 
   if (item.loading && !item.data) return <Loading />
@@ -40,7 +42,8 @@ export function ItemDetail() {
             <Link to="/itens">Itens</Link>
           </p>
           <h1>
-            {it.name} {!it.active && <Badge tone="neutral">pausado</Badge>}
+            {it.name} {!it.active && <Badge tone="neutral">pausado</Badge>}{' '}
+            {it.ownerId === null ? <Badge tone="info">amostra da PromoEye</Badge> : it.ownerName && can('items.all') ? <Badge tone="neutral">de {it.ownerName}</Badge> : null}
           </h1>
           <p className="lead">
             Busca “{it.query}” · {it.storeIds.length ? `${it.storeIds.length} lojas escolhidas` : 'todas as lojas'} · última coleta{' '}
@@ -48,15 +51,22 @@ export function ItemDetail() {
           </p>
         </div>
         <div className="head-actions">
-          <a className="btn btn-ghost" href={`/ofertas/${it.slug}`} target="_blank" rel="noopener">
-            Ver na vitrine
-          </a>
-          <Link className="btn btn-ghost" to={`/itens/${it.id}/editar`}>
-            Editar
-          </Link>
-          <button type="button" className="btn btn-primary" disabled={running || !it.active} onClick={() => void start([it.id])}>
-            Buscar este item
-          </button>
+          {/* Item de cliente é privado: não tem página na vitrine. */}
+          {it.ownerId === null && (
+            <a className="btn btn-ghost" href={`/ofertas/${it.slug}`} target="_blank" rel="noopener">
+              Ver na vitrine
+            </a>
+          )}
+          {it.canEdit && (
+            <Link className="btn btn-ghost" to={`/itens/${it.id}/editar`}>
+              Editar
+            </Link>
+          )}
+          {can('collect') && (
+            <button type="button" className="btn btn-primary" disabled={running || !it.active} onClick={() => void start([it.id])}>
+              Buscar este item
+            </button>
+          )}
         </div>
       </header>
 
@@ -88,7 +98,7 @@ export function ItemDetail() {
             </>
           ) : (
             <p className="muted">
-              Sem preço-alvo. <Link to={`/itens/${it.id}/editar`}>Definir</Link>
+              Sem preço-alvo.{it.canEdit && <> <Link to={`/itens/${it.id}/editar`}>Definir</Link></>}
             </p>
           )}
         </section>
@@ -114,9 +124,11 @@ export function ItemDetail() {
               <input type="checkbox" checked={includeOld} onChange={(e) => setIncludeOld(e.target.checked)} />
               <span>Incluir anúncios antigos</span>
             </label>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setManualOpen(true)}>
-              Adicionar oferta manual
-            </button>
+            {can('offers.manual') && it.canEdit && (
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setManualOpen(true)}>
+                Adicionar oferta manual
+              </button>
+            )}
           </div>
         </div>
         {offers.loading && !offers.data && <Loading />}
@@ -124,8 +136,12 @@ export function ItemDetail() {
         {offers.data && offers.data.rows.length === 0 && (
           <Empty title="Nenhuma oferta">
             {it.lastRunAt
-              ? 'A última coleta não achou anúncios que passassem nos filtros. Use “Testar busca” na edição para ver o que ficou de fora.'
-              : 'Este item ainda não passou por uma coleta. Clique em “Buscar este item”.'}
+              ? it.canEdit
+                ? 'A última coleta não achou anúncios que passassem nos filtros. Use “Testar busca” na edição para ver o que ficou de fora.'
+                : 'A última coleta não achou anúncios que passassem nos filtros.'
+              : can('collect')
+                ? 'Este item ainda não passou por uma coleta. Clique em “Buscar este item”.'
+                : 'Este item ainda não passou por uma coleta. Ele entra na próxima, que roda sozinha (veja o horário no Painel).'}
           </Empty>
         )}
         {offers.data && offers.data.rows.length > 0 && (

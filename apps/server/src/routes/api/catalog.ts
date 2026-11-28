@@ -7,6 +7,7 @@ import { numReq, prisma, type Prisma } from '../../lib/prisma.js'
 import { FRESH_MS } from '../../collector/fresh.js'
 import { offerDTO, offerInclude } from '../../services/dto.js'
 import { runAffiliateCheck } from '../../services/affiliate-check.js'
+import { ADMIN_VIEWER } from '../../plugins/auth.js'
 
 /**
  * Painel: catálogo (produtos por EAN) e verificação dos links de afiliado.
@@ -48,7 +49,7 @@ function productDTO(p: Product & { offers: (Offer & { store: Store })[] }): Prod
 }
 
 export async function catalogRoutes(app: FastifyInstance) {
-  app.addHook('preHandler', app.authenticate)
+  app.addHook('preHandler', app.requireCap('catalog'))
 
   app.get('/products', async (request): Promise<ProductListDTO> => {
     const q = listQuery.parse(request.query)
@@ -76,7 +77,7 @@ export async function catalogRoutes(app: FastifyInstance) {
     const p = await prisma.product.findUnique({ where: { id: request.params.id }, include: { offers: { include: { store: true } } } })
     if (!p) return reply.code(404).send({ error: 'Produto não encontrado.' })
     const offers = await prisma.offer.findMany({ where: { productId: p.id }, include: offerInclude, orderBy: { price: 'asc' } })
-    return { ...productDTO(p), offers: offers.map(offerDTO) }
+    return { ...productDTO(p), offers: offers.map((o) => offerDTO(o, ADMIN_VIEWER)) }
   })
 
   app.get<{ Querystring: { live?: string } }>('/affiliates/check', async (request) => {
