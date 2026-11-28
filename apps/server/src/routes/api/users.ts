@@ -2,7 +2,9 @@ import { randomBytes } from 'node:crypto'
 import argon2 from 'argon2'
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import {
+  accessDayProblem,
   accessState,
+  dayInBrasilia,
   endOfDayBrasilia,
   generatePassword,
   itemLimitFor,
@@ -67,6 +69,11 @@ function conflict(reply: FastifyReply) {
   return reply.code(409).send({ error: 'Confira os campos destacados.', issues: [{ path: 'email', message: 'Já existe uma conta com este e-mail' }] })
 }
 
+/** Validade no passado: 400 com o erro no campo (o painel mostra embaixo dele). */
+function pastDay(reply: FastifyReply, message: string) {
+  return reply.code(400).send({ error: 'Confira os campos destacados.', issues: [{ path: 'accessUntil', message }] })
+}
+
 export async function userRoutes(app: FastifyInstance) {
   app.addHook('preHandler', app.requireCap('users'))
 
@@ -82,6 +89,8 @@ export async function userRoutes(app: FastifyInstance) {
   app.post('/users', async (request, reply): Promise<UserWithPasswordDTO | FastifyReply> => {
     const input = parse(userCreateInput, request.body, reply)
     if (!input) return reply
+    const dayProblem = input.role === 'ADMIN' ? null : accessDayProblem(input.accessUntil)
+    if (dayProblem) return pastDay(reply, dayProblem)
     if (await prisma.adminUser.findUnique({ where: { email: input.email } })) return conflict(reply)
     const { password, passwordHash } = await newPassword()
     const created = await prisma.adminUser.create({
@@ -111,6 +120,9 @@ export async function userRoutes(app: FastifyInstance) {
     if (self && input.accessUntil) {
       return reply.code(400).send({ error: 'A sua própria conta de admin não pode ter validade.' })
     }
+    // Manter a validade que a conta já tem é aceito, mesmo vencida (accessDayProblem).
+    const dayProblem = accessDayProblem(input.accessUntil, { keep: existing.accessUntil ? dayInBrasilia(existing.accessUntil) : null })
+    if (dayProblem) return pastDay(reply, dayProblem)
     if (input.email && input.email !== existing.email && (await prisma.adminUser.findUnique({ where: { email: input.email } }))) {
       return conflict(reply)
     }

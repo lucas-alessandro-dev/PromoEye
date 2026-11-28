@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  PAST_ACCESS_DAY,
+  accessDayProblem,
   accessState,
   can,
   canAddItem,
@@ -60,6 +62,30 @@ describe('permissões por papel', () => {
     expect(accessState({ active: false, accessUntil: null }, now)).toBe('disabled')
     expect(accessState({ active: true, accessUntil: '2026-11-28T11:59:59-03:00' }, now)).toBe('expired')
     expect(accessState({ active: true, accessUntil: endOfDayBrasilia('2026-11-28') }, now)).toBe('ok')
+  })
+
+  it('validade no passado é recusada; hoje, futuro e vazio valem', () => {
+    const now = new Date('2026-11-28T12:00:00-03:00')
+    expect(accessDayProblem('1999-07-02', { now })).toBe(PAST_ACCESS_DAY)
+    expect(accessDayProblem('2026-11-27', { now })).toBe(PAST_ACCESS_DAY)
+    expect(accessDayProblem('2026-11-28', { now })).toBeNull()
+    expect(accessDayProblem('2026-12-05', { now })).toBeNull()
+    expect(accessDayProblem('', { now })).toBeNull()
+    expect(accessDayProblem(null, { now })).toBeNull()
+    expect(accessDayProblem(undefined, { now })).toBeNull()
+  })
+
+  it('validade: "hoje" é o dia de Brasília, mesmo quando em UTC já virou', () => {
+    // 28/11 às 23:30 em Brasília = 29/11 02:30 em UTC.
+    const lateNight = new Date('2026-11-29T02:30:00Z')
+    expect(accessDayProblem('2026-11-28', { now: lateNight })).toBeNull()
+    expect(accessDayProblem('2026-11-27', { now: lateNight })).toBe(PAST_ACCESS_DAY)
+  })
+
+  it('na edição, manter a validade que a conta já tem (mesmo vencida) é aceito', () => {
+    const now = new Date('2026-11-28T12:00:00-03:00')
+    expect(accessDayProblem('1999-07-02', { now, keep: '1999-07-02' })).toBeNull()
+    expect(accessDayProblem('1999-07-03', { now, keep: '1999-07-02' })).toBe(PAST_ACCESS_DAY)
   })
 })
 

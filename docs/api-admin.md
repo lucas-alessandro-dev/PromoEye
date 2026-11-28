@@ -134,8 +134,8 @@ Rotas públicas (vitrine, sem sessão, funcionam sem JavaScript): `POST /alertas
 | Método | Rota | Corpo | Resposta |
 |---|---|---|---|
 | GET | `/api/admin/users` | — | `UserDTO[]` (com itens usados, teto e estado do acesso) |
-| POST | `/api/admin/users` | `UserCreateInput` | `201 UserWithPasswordDTO`: a senha inicial aparece só nesta resposta · `409` e-mail repetido |
-| PATCH | `/api/admin/users/:id` | `UserUpdateInput` | `UserDTO`. Desativar, vencer ou rebaixar derruba as sessões na hora |
+| POST | `/api/admin/users` | `UserCreateInput` | `201 UserWithPasswordDTO`: a senha inicial aparece só nesta resposta · `409` e-mail repetido · `400` validade no passado |
+| PATCH | `/api/admin/users/:id` | `UserUpdateInput` | `UserDTO`. Desativar, vencer ou rebaixar derruba as sessões na hora · `400` validade nova no passado (manter a atual, mesmo vencida, é aceito) |
 | POST | `/api/admin/users/:id/password` | — | `UserWithPasswordDTO` (senha nova; derruba as sessões) |
 | DELETE | `/api/admin/users/:id` | — | `204`. Apaga a conta **e os itens dela** |
 

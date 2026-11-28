@@ -4,6 +4,7 @@ import {
   ROLES,
   ROLE_HINT,
   ROLE_LABEL,
+  accessDayProblem,
   dayFromNow,
   dayInBrasilia,
   timeAgo,
@@ -290,8 +291,15 @@ function UserModal({
       ...(user ? { active: form.active } : {}),
     }
     const check = userCreateInput.safeParse(body)
-    if (!check.success) {
-      setErrors(Object.fromEntries(check.error.issues.map((i) => [String(i.path[0]), i.message])))
+    const fieldErrors: Record<string, string> = check.success
+      ? {}
+      : Object.fromEntries(check.error.issues.map((i) => [String(i.path[0]), i.message]))
+    // Validade no passado criaria a conta já vencida. Na edição, manter a que
+    // a conta já tem é aceito (a mesma regra do servidor).
+    const dayProblem = accessDayProblem(body.accessUntil, { keep: user?.accessUntil ? dayInBrasilia(user.accessUntil) : null })
+    if (dayProblem && !fieldErrors.accessUntil) fieldErrors.accessUntil = dayProblem
+    if (Object.keys(fieldErrors).length) {
+      setErrors(fieldErrors)
       setFormError('Confira os campos marcados.')
       return
     }
@@ -373,6 +381,8 @@ function UserModal({
             <TextField
               label="Acesso até (opcional)"
               type="date"
+              // O calendário não oferece dia passado (o formulário também recusa).
+              min={dayInBrasilia(new Date())}
               value={form.accessUntil}
               onChange={(e) => set('accessUntil', e.target.value)}
               error={errors.accessUntil}

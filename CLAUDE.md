@@ -76,7 +76,7 @@
 ### 3.10 Usuários, papéis e amostra (`packages/shared/src/access.ts`)
 - **ADMIN** (a PromoEye): tudo, inclusive Usuários. **VIP** (cliente): os próprios itens (até 30), "Testar busca" (60/h), oferta manual e organizar as ofertas dele. **USER/comum** (teste): até 3 itens, 10 testes/h, só olha as ofertas, validade sugerida de 7 dias. **GUEST** (sem login): só a amostra, se Configurações › "Painel de amostra" estiver ligado.
 - **Amostra = itens sem dono** (`ownerId` nulo, os da PromoEye). Só eles aparecem na vitrine, no sitemap, no WhatsApp, no Telegram, nos alertas por e-mail, nas páginas de produto e na lista de descartes. Item de cliente é privado (o de outro cliente responde 404). Para consultas públicas use `SAMPLE_ITEM` (`services/access.ts`).
-- Contas: o admin cria no painel (Usuários); a senha inicial é gerada e aparece uma vez. Teto de itens e validade por conta. Desativada ou vencida: não entra, sessões caem na hora e os itens saem da coleta (`collectableItems`). `npm run create-admin` cria/promove um admin.
+- Contas: o admin cria no painel (Usuários); a senha inicial é gerada e aparece uma vez. Teto de itens e validade por conta; validade no passado é recusada no painel e no servidor (`accessDayProblem`), salvo manter a que a conta já tem. Desativada ou vencida: não entra, sessões caem na hora e os itens saem da coleta (`collectableItems`). `npm run create-admin` cria/promove um admin.
 - "Buscar agora" é só do admin: a coleta é uma por vez e um cliente faria a agendada pular. Afiliado colado, cliques e números do negócio também. WhatsApp, Telegram e a fila dos grupos (`/messages`) são só do admin (permissões `whatsapp` e `telegram`).
 - Contas antigas viraram ADMIN na migração `20261128190000_user_roles` (só aditiva).
 
