@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import type { Role } from './access.js'
 import { normalizeGtin } from './gtin.js'
+import { isUrlWithoutMarker } from './affiliate.js'
+import type { StoreAdapterId } from './stores.js'
 
 /**
  * Contrato da API do painel (/api/admin/*). O servidor valida a entrada com
@@ -131,7 +133,10 @@ const patchText = (max: number) =>
 export const storeUpdateInput = z.object({
   enabled: z.boolean().optional(),
   sellerPolicy: z.enum(['OFFICIAL_ONLY', 'ALL']).optional(),
-  affiliateTemplate: patchText(600),
+  affiliateTemplate: patchText(600).refine(
+    (v) => !v || !isUrlWithoutMarker(v),
+    'Link sem marcador: ponha {path} (loja de afiliado, como a da Magalu) ou {url_encoded} (rede) onde entra o produto, ou use parametro=valor.'
+  ),
   trustNote: patchText(200),
 })
 export type StoreUpdateInput = z.infer<typeof storeUpdateInput>
@@ -140,7 +145,12 @@ export interface StoreDTO {
   id: string
   name: string
   domain: string
-  adapter: 'VTEX' | 'KABUM' | 'AMAZON' | 'MANUAL'
+  adapter: StoreAdapterId
+  /**
+   * O que falta para a coleta automática funcionar (ex.: a credencial da API
+   * da Shopee). null = nada falta. Enquanto falta, a loja age como manual.
+   */
+  setupNeeded: string | null
   enabled: boolean
   sellerPolicy: 'OFFICIAL_ONLY' | 'ALL'
   affiliateTemplate: string | null
@@ -426,12 +436,18 @@ export interface DashboardDTO {
   blackFriday: { date: string; days: number }
   /** Só com o envio automático ligado: o painel avisa se o WhatsApp caiu. */
   whatsapp: { autoSend: boolean; state: WhatsAppState | null }
+  /** O mesmo para o Telegram; `queued` é a fila dele (a de `counts` é a do WhatsApp). */
+  telegram: { autoSend: boolean; state: TelegramState | null; queued: number }
 }
 
 // ── WhatsApp ────────────────────────────────────────────────────────────────
 
 export const MESSAGE_STATUSES = ['DRAFT', 'QUEUED', 'SENDING', 'SENT', 'DISCARDED', 'FAILED'] as const
 export type MessageStatus = (typeof MESSAGE_STATUSES)[number]
+
+/** Para onde a mensagem vai. Cada canal tem fila, limite e regra de repetição próprios. */
+export const MESSAGE_CHANNELS = ['whatsapp', 'telegram'] as const
+export type MessageChannel = (typeof MESSAGE_CHANNELS)[number]
 
 export interface MessageDTO {
   id: string
@@ -449,6 +465,12 @@ export interface MessageDTO {
   createdAt: string
   queuedAt: string | null
   sentAt: string | null
+}
+
+/** "Gerar mensagem" (Ofertas): o rascunho de cada canal. `telegram` fica null sem bot ou sem grupo escolhido. */
+export interface OfferMessagesDTO {
+  whatsapp: MessageDTO | null
+  telegram: MessageDTO | null
 }
 
 /** QUEUED põe na fila do envio automático; DRAFT tira de lá. */
@@ -529,6 +551,71 @@ export const pairInput = z.object({
 
 export const testSendInput = z.object({ target: z.enum(['me', 'group']) })
 
+// ── Telegram ────────────────────────────────────────────────────────────────
+
+/**
+ * Onde o bot posta: o id do grupo, supergrupo ou canal (-100…, como o Telegram
+ * devolve) ou o @ de um canal público. Ao salvar, o servidor confere com o
+ * Telegram e guarda o id numérico, que não muda se o @ mudar.
+ */
+export const telegramChatId = z
+  .string()
+  .trim()
+  .max(64)
+  .refine(
+    (v) => v === '' || /^-?\d{5,20}$/.test(v) || /^@[A-Za-z][A-Za-z0-9_]{3,31}$/.test(v),
+    'Use o id do grupo (-100…) ou o @ do canal'
+  )
+
+/** Envio pelo bot do Telegram. Fica numa chave própria, como o do WhatsApp. */
+export const telegramSettingsInput = z.object({
+  /** Promoção nova vai direto para a fila, sem esperar você revisar. */
+  autoSend: z.boolean(),
+  chatId: telegramChatId,
+  chatTitle: z.string().trim().max(200),
+  /** Manda a foto do produto com o texto na legenda. Sem foto, vai só o texto. */
+  withImage: z.boolean(),
+  /** Bot oficial não corre risco de bloqueio como número comum; o teto é pelo grupo. */
+  maxPerHour: z.coerce.number().int().min(1, 'Use de 1 a 60').max(60, 'Use de 1 a 60'),
+  quietHours: z.boolean(),
+  quietStart: hour,
+  quietEnd: hour,
+})
+export type TelegramSettings = z.infer<typeof telegramSettingsInput>
+
+/**
+ * - UNCONFIGURED: o servidor não tem TELEGRAM_BOT_TOKEN;
+ * - INVALID_TOKEN: tem, mas o Telegram recusou;
+ * - UNREACHABLE: o Telegram não respondeu;
+ * - READY: o bot está no ar.
+ */
+export type TelegramState = 'UNCONFIGURED' | 'INVALID_TOKEN' | 'UNREACHABLE' | 'READY'
+
+export type TelegramChatType = 'group' | 'supergroup' | 'channel'
+
+export interface TelegramChatDTO {
+  id: string
+  title: string
+  type: TelegramChatType
+  /** @ do grupo ou canal público, sem o @. */
+  username: string | null
+}
+
+export interface TelegramStatusDTO {
+  state: TelegramState
+  /** O bot do token, conferido agora. */
+  bot: { username: string; name: string } | null
+  error: string | null
+  settings: TelegramSettings
+  /** O grupo escolhido, conferido agora. null = nenhum escolhido ou bot fora do ar. */
+  chat: { title: string; type: TelegramChatType | null; canPost: boolean; problem: string | null } | null
+  queue: { queued: number; failed: number; sentLastHour: number }
+  quietNow: boolean
+  quietOff: TimeWindowDTO | null
+  /** Bot no ar, grupo escolhido e com permissão de postar: dá para enviar. */
+  ready: boolean
+}
+
 // ── Configurações ───────────────────────────────────────────────────────────
 
 export const settingsInput = z.object({
@@ -558,6 +645,22 @@ export const settingsInput = z.object({
      */
     autoDraft: z.boolean(),
   }),
+  /**
+   * Convite do grupo ou canal do Telegram, mostrado na vitrine ao lado do
+   * WhatsApp. `default` para configurações salvas antes de existir o campo.
+   */
+  telegram: z
+    .object({
+      inviteUrl: z
+        .string()
+        .trim()
+        .max(300)
+        .refine(
+          (v) => v === '' || /^https:\/\/(t\.me|telegram\.me)\/(\+|joinchat\/)?[A-Za-z0-9_-]{4,64}\/?$/.test(v),
+          'Use um convite https://t.me/...'
+        ),
+    })
+    .default({ inviteUrl: '' }),
   alerts: z.object({
     /** Formulário "me avise quando baixar" na página do item. Só aparece com SMTP_URL no .env. */
     enabled: z.boolean(),

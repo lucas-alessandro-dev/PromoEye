@@ -3,7 +3,7 @@
 Confere de hora em hora o preço dos itens que você escolhe, em lojas confiáveis, e separa promoção de verdade do "metade do dobro" da Black Friday. Vitrine pública com link de afiliado, painel para administrar e envio automático das promoções para um grupo de WhatsApp.
 
 - **Vitrine**: `/`, uma listagem no jeito das grandes lojas (busca, categorias, "só promoções", ordenação, um cartão por item com o menor preço). Cada cartão abre `/ofertas/<slug>`: fotos, caixa de compra, **todas as lojas pesquisadas** com a situação de cada uma (preço, esgotado, não encontrado, não respondeu, manual) e o **histórico** do menor preço em 7, 30 ou 90 dias.
-- **Painel**: `/painel`, para itens, ofertas, lojas, afiliados, WhatsApp e configurações.
+- **Painel**: `/painel`, para itens, ofertas, lojas, afiliados, WhatsApp, Telegram e configurações.
 - **Coletor**: roda dentro do servidor, no minuto 5 de cada hora (`COLLECT_CRON`). Na Black Friday, a cada 20 min, e o WhatsApp sem horário de silêncio na virada: [docs/deploy-vps.md](docs/deploy-vps.md#black-friday-26-a-29112026).
 - **Redirecionamento**: `/ir/<id>`. Todo clique para a loja passa por aqui, que aplica o afiliado e conta o clique (sem guardar IP).
 
@@ -26,7 +26,7 @@ Outros comandos:
 | `npm run collect` | uma coleta pelo terminal (`-- <slug>` para um item só) |
 | `npm run probe -- "air fryer"` | testa a busca em cada loja, sem gravar nada |
 | `npm run check:affiliates` | confere o link de afiliado de cada loja (`-- --live` segue os redirecionamentos) |
-| `npm test` | testes (filtro, pontuação, afiliado, parsers das lojas, contrato da API, fila do WhatsApp) |
+| `npm test` | testes (filtro, pontuação, afiliado, parsers das lojas, contrato da API, filas do WhatsApp e do Telegram) |
 | `npm run build` | compila shared, painel e servidor |
 | `node scripts/shoot.mjs <url> <pasta> 1440x900,390x844 --tiles` | capturas da vitrine em Chrome headless |
 
@@ -36,7 +36,7 @@ No painel, em **Itens → Novo item**:
 
 - **Busca**: o que é digitado na busca de cada loja (`iphone 16 128gb`).
 - **Termos obrigatórios**: todos precisam aparecer no título, como palavra inteira. `16` não casa com `16e`. Use `|` para alternativas: `fryer|fritadeira`. "128 GB" e "128GB" são tratados como iguais.
-- **Termos excluídos**: descartam o anúncio (`pro`, `plus`, `max`). Capa, película, usado, vitrine, recondicionado e afins já são excluídos por padrão em **Configurações**.
+- **Termos excluídos**: descartam o anúncio (`pro`, `plus`, `max`). Capa, película, usado, vitrine, recondicionado e afins já são excluídos por padrão em **Configurações**. Produto que a própria loja marca como **outlet** (na Polishop: devolvido por cliente, com pequeno defeito estético) fica de fora sempre, salvo se a busca do item pedir "outlet".
 - **Preço mínimo**: abaixo dele é acessório ou erro.
 - **Preço-alvo**: abaixo dele a oferta vira promoção, mesmo sem histórico.
 - **Testar busca**: roda ao vivo e mostra o que entraria e o que ficaria de fora, **com o motivo**. Use antes de salvar.
@@ -59,10 +59,13 @@ A Amazon é lida pela página pública de busca, uma vez por hora por item. Se e
 
 Em ordem de prioridade:
 
-1. **Link na oferta** (Ofertas → Link de afiliado): vence tudo. Use para Mercado Livre, Magalu e qualquer programa que gere um link por produto.
-2. **Modelo da loja** (Lojas → Afiliado), em uma de duas formas:
-   - parâmetro: `tag=seutag-20` é anexado à URL (Amazon Associados);
-   - modelo de rede: `https://rede.exemplo/click?u={url_encoded}`. Os marcadores são `{url}`, `{url_encoded}` e `{id}`.
+1. **Link na oferta** (Ofertas → Link de afiliado): vence tudo. Use para programas que geram um link diferente por produto.
+2. **Modelo da loja** (Lojas → Afiliado), em uma de três formas:
+   - parâmetro: `tag=seutag-20` é anexado à URL (Amazon Associados; Mercado Livre com `matt_word=...&matt_tool=...`);
+   - modelo de rede: `https://rede.exemplo/click?u={url_encoded}`. Os marcadores são `{url}`, `{url_encoded}` e `{id}`;
+   - loja de afiliado: `https://www.magazinevoce.com.br/magazinesualoja{path}` (Influenciador Magalu). O `{path}` é o caminho e a query do produto.
+
+   Um link inteiro sem marcador (por exemplo, só o endereço da sua loja) é recusado: aplicado, sairia quebrado.
 3. Sem afiliado, o link vai direto para a página do produto.
 
 O aviso de afiliado (CONAR) fica no rodapé da vitrine e é editável em Configurações.
@@ -93,9 +96,14 @@ O item ("Air fryer 4L") junta tudo o que casou com uma busca. O **produto** (`Pr
 
 O preço principal de cada oferta (`price`) é a base do histórico e das comparações, e **não mudou**. O Pix fica num campo à parte (`pixPrice`):
 
-- **VTEX**: lido da regra que a loja publica ("Desconto PGTO Pix - 5%"). Só vale a regra de desconto percentual para Pix em 1x, sem outra condição (cupom, grupo de cliente). Se o `spotPrice` já tiver desconto, não descontamos de novo.
+- **VTEX**, nesta ordem:
+  1. A tabela de parcelas que a loja calculou (`Installments`, linha "Pix" em 1x). Se o Pix é igual ao preço principal e menor que o do cartão, o preço principal **já é** o do Pix (o `spotPrice`): a vitrine escreve "Preço no Pix" e o cartão vai à parte. É o caso da Polishop, da Mondial e da iByte. Se o Pix é menor que o preço principal (API de catálogo, sem `spotPrice`), ele vai à parte.
+  2. A regra que a loja publica ("Desconto PGTO Pix - 5%", como na Britânia). Só vale a de desconto percentual para Pix em 1x, sem outra condição (cupom, grupo de cliente). Se o `spotPrice` já tiver desconto, não descontamos de novo.
+  - Pix mais de 30% abaixo é ignorado (erro de cadastro).
 - **KaBuM!**: o preço principal já é o do Pix (`price_with_discount`), e o cartão vai em `cardPrice`.
 - A vitrine mostra "R$ X no Pix" e "R$ Y no cartão".
+- **Grupo (WhatsApp e Telegram)**: quando o cartão custa mais, a mensagem diz em que condição vale o preço: "por *R$ 499,95 no Pix*" (ou "à vista", se a loja não diz o meio) e, embaixo, "ou R$ 555,50 no cartão · 10x de R$ 55,55 sem juros". Só fala em Pix quando o Pix é o próprio preço da mensagem, porque é esse preço que a fila confere antes de enviar. Se a última coleta não confirmar mais o Pix, a mensagem é descartada.
+- Preço "de" que não passa do preço no cartão não sai riscado, nem na vitrine nem no grupo: o "desconto" seria só o do Pix.
 
 Por que o Pix não virou o preço principal: o histórico foi gravado sem o desconto do Pix. Trocar a base faria os anúncios "caírem 5%" de uma coleta para outra, e o grupo receberia promoções falsas.
 
@@ -126,6 +134,22 @@ Por que o WAHA: a API oficial da Meta (Cloud API) cobra por mensagem e não serv
 
 No computador: `docker compose up -d waha`, depois `WAHA_URL=http://localhost:3100` e uma `WAHA_API_KEY` no `.env` (modelo em `.env.example`).
 
+## Telegram
+
+As mesmas promoções vão para um grupo ou canal do Telegram, postadas por um bot pela [Bot API](https://core.telegram.org/bots/api) oficial: gratuita e sem o risco de bloqueio de um número comum.
+
+1. No Telegram, fale com o **@BotFather**, mande `/newbot` e guarde o token.
+2. Ponha `TELEGRAM_BOT_TOKEN=<token>` no `.env` (na VPS, o de `ops/vps`) e suba de novo.
+3. Adicione o bot ao grupo. Num canal, ele precisa ser administrador com permissão de publicar.
+4. Em Painel → Telegram, clique em **Procurar grupos** (ou digite o id `-100…` ou o `@` de um canal público), salve e ligue "Enviar sozinho".
+5. Para o convite aparecer na vitrine, cole o link (`https://t.me/seucanal` ou `https://t.me/+…`) em Configurações → Telegram. Ele entra na faixa da loja, ao lado do WhatsApp, no rodapé, nas perguntas e no formulário de alerta. O botão da barra continua sendo o do WhatsApp; o Telegram só ocupa a barra quando não há convite do WhatsApp.
+
+- Cada canal tem a sua mensagem, com o link `?c=tg` (o clique conta como `telegram`), e a sua regra: só avisa quando ficou mais barato que o último aviso **daquele canal**, e no máximo uma mensagem esperando por item.
+- A fila do Telegram é separada da do WhatsApp, com as mesmas regras: uma por vez, pelo menos 1 min de intervalo, teto por hora (padrão 10, até 60), horário de silêncio e a mesma conferência de preço, estoque e mensagem mais nova antes de enviar. O WhatsApp desconectado não segura o Telegram, e vice-versa.
+- O texto fica guardado no formato do WhatsApp (`*negrito*`, `~riscado~`) e vira HTML na hora de enviar, com `< > &` escapados.
+- Bot removido do grupo, sem permissão ou token recusado: a mensagem espera na fila (até 12 h) e o Painel avisa. Limite do Telegram (429): espera o tempo que ele pede. Grupo que vira supergrupo troca de id: o PromoEye guarda o novo sozinho.
+- O token vai na URL das chamadas ao Telegram, então nenhum erro mostra a URL e qualquer texto devolvido tem o token trocado por `<token>`.
+
 ## Produção
 
 Roda na VPS da Hostinger, que hospeda outros projetos também, atrás de um Caddy compartilhado que cuida do HTTPS. Para atualizar, no Git Bash:
@@ -152,6 +176,7 @@ apps/server     Fastify: vitrine (Nunjucks), API do painel, /ir, coletor e agend
   src/collector   adaptadores das lojas, filtro (matcher), pontuação (scoring), coleta (run)
   src/collector/catalog.ts  liga os anúncios ao produto do mesmo EAN
   src/services/whatsapp  cliente do WAHA e fila de envio automático
+  src/services/telegram  cliente da Bot API do Telegram e fila própria
   src/services/alerts    alertas por e-mail: inscrição, regras, envio, links assinados
   src/lib/jsonld.ts      dados estruturados (Product, AggregateOffer, BreadcrumbList)
 apps/admin      painel React (Vite), servido em /painel

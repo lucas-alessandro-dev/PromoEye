@@ -53,6 +53,8 @@ export const CAPABILITIES = [
   'stores',
   'alerts',
   'whatsapp',
+  /** Bot, grupo/canal e regras do envio para o Telegram. */
+  'telegram',
   'settings',
   'users',
   /** "Buscar agora": dispara a coleta (uma por vez para o servidor inteiro). */
@@ -222,6 +224,20 @@ export function dayInBrasilia(iso: string | Date): string {
 /** "AAAA-MM-DD" daqui a `days` dias, no horário de Brasília. */
 export function dayFromNow(days: number, now: Date = new Date()): string {
   return dayInBrasilia(new Date(now.getTime() + days * 86_400_000))
+}
+
+export const PAST_ACCESS_DAY = 'Essa data já passou: escolha hoje ou um dia futuro.'
+
+/**
+ * Validade que não pode ser gravada: um dia antes de hoje (Brasília) criaria
+ * a conta já vencida. Hoje vale (a conta entra até 23:59). Na edição, `keep`
+ * é a validade que a conta já tem: mantê-la é aceito, para dar para mexer numa
+ * conta vencida (anotação, teto) sem ter de trocar a data. Para tirar o acesso
+ * de alguém, desative a conta. Devolve a mensagem do erro, ou null.
+ */
+export function accessDayProblem(day: string | null | undefined, opts: { now?: Date; keep?: string | null } = {}): string | null {
+  if (!day || day === opts.keep) return null
+  return day < dayInBrasilia(opts.now ?? new Date()) ? PAST_ACCESS_DAY : null
 }
 
 const day = z

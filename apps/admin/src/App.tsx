@@ -14,6 +14,7 @@ import { ItemDetail } from './pages/ItemDetail'
 import { Offers } from './pages/Offers'
 import { Stores } from './pages/Stores'
 import { WhatsApp } from './pages/WhatsApp'
+import { Telegram } from './pages/Telegram'
 import { Settings } from './pages/Settings'
 import { ProductDetail, Products } from './pages/Products'
 import { Alerts } from './pages/Alerts'
@@ -77,6 +78,7 @@ function Gate() {
           <Route path="catalogo/:id" element={<Need cap="catalog"><ProductDetail /></Need>} />
           <Route path="alertas" element={<Need cap="alerts"><Alerts /></Need>} />
           <Route path="whatsapp" element={<Need cap="whatsapp"><WhatsApp /></Need>} />
+          <Route path="telegram" element={<Need cap="telegram"><Telegram /></Need>} />
           <Route path="usuarios" element={<Need cap="users"><Users /></Need>} />
           <Route path="configuracoes" element={<Need cap="settings"><Settings /></Need>} />
           <Route path="conta" element={<Need cap="account"><Account /></Need>} />

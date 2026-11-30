@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
-import { daysUntilBlackFriday, displayGtin, flagTone, listDiscount } from '@promoeye/shared'
+import { daysUntilBlackFriday, displayGtin, flagTone, shownListDiscount } from '@promoeye/shared'
 import type { Offer, PricePoint, Store, WatchItem } from '@prisma/client'
 import { publicUrl } from '../config.js'
 import { num, numReq, prisma } from '../lib/prisma.js'
@@ -13,6 +13,7 @@ import { nextRunAt } from '../collector/scheduler.js'
 import { collectEveryMin } from '../lib/peak.js'
 import { typicalPrice } from '../collector/scoring.js'
 import { getSettings } from '../services/settings.js'
+import { collectsAutomatically } from '../collector/adapters/index.js'
 import { alertBoxVM } from './alerts.js'
 
 /**
@@ -68,11 +69,11 @@ export function cardVM(o: OfferFull): CardVM {
   const price = numReq(o.price)
   const listPrice = num(o.listPrice)
   const inflated = o.flags.includes('preco-de-inflado')
-  const off = listDiscount(price, listPrice)
-  const flags = FLAG_ORDER.filter((f) => o.flags.includes(f)).map((id) => ({ id, tone: flagTone(id) }))
-  const showList = Boolean(listPrice && off && off >= 0.03 && !inflated)
   const pix = num(o.pixPrice)
   const card = num(o.cardPrice)
+  const off = shownListDiscount(price, listPrice, card)
+  const flags = FLAG_ORDER.filter((f) => o.flags.includes(f)).map((id) => ({ id, tone: flagTone(id) }))
+  const showList = Boolean(listPrice && off && off >= 0.03 && !inflated)
   return {
     id: o.id,
     href: `/ir/${o.id}`,
@@ -137,6 +138,7 @@ export async function baseContext() {
       disclosure: settings.affiliateDisclosure,
       allowIndexing: settings.allowIndexing,
       whatsappInvite: settings.whatsapp.groupInviteUrl || null,
+      telegramInvite: settings.telegram.inviteUrl || null,
       // canonical só com domínio de verdade (a skill pede: nada de localhost).
       canonical: !/localhost|127\.0\.0\.1/.test(publicUrl),
     },
@@ -465,7 +467,7 @@ export async function siteRoutes(app: FastifyInstance) {
     const story = [...withOffers].sort((a, b) => b.storeCount - a.storeCount || b.offerCount - a.offerCount)[0] ?? null
     const inflatedExample = withOffers.map((i) => i.inflated).find(Boolean) ?? null
 
-    const autoStores = stores.filter((s) => s.adapter !== 'MANUAL')
+    const autoStores = stores.filter(collectsAutomatically)
     const offersByStore = await prisma.offer.groupBy({ by: ['storeId'], where: freshWhere(), _count: true })
     const storeCounts = new Map(offersByStore.map((r) => [r.storeId, r._count]))
     const rejects = ((lastRun?.rejects ?? []) as { store: string; item: string; title: string; price: number; reason: string }[])
@@ -511,13 +513,13 @@ export async function siteRoutes(app: FastifyInstance) {
           id: s.id,
           name: s.name,
           trustNote: s.trustNote,
-          auto: s.adapter !== 'MANUAL',
+          auto: collectsAutomatically(s),
           ok: Boolean(s.lastOkAt && (!s.lastErrorAt || s.lastOkAt >= s.lastErrorAt)),
           offers: storeCounts.get(s.id) ?? 0,
         }))
         .sort((a, b) => b.offers - a.offers),
       marquee: autoStores.slice(0, 14).map((s) => ({ id: s.id, name: s.name })),
-      manualStores: stores.filter((s) => s.adapter === 'MANUAL').map((s) => s.name),
+      manualStores: stores.filter((s) => !collectsAutomatically(s)).map((s) => s.name),
       counts: {
         items: items.length,
         offers: offerCount,
@@ -584,7 +586,7 @@ export async function siteRoutes(app: FastifyInstance) {
     const runErrors = ((lastRun?.errors ?? []) as { store?: string; item?: string; message?: string }[])
       .filter((e) => e.item === item.name && e.store)
     const rows = stores.flatMap((store) => {
-      const auto = store.adapter !== 'MANUAL'
+      const auto = collectsAutomatically(store)
       if (auto && item.storeIds.length && !item.storeIds.includes(store.id)) return []
       const mine = offers.filter((o) => o.storeId === store.id)
       const cur = current.filter((o) => o.storeId === store.id)

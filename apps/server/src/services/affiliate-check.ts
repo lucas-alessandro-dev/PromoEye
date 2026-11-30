@@ -1,7 +1,9 @@
+import { hasAffiliateMarker, isUrlWithoutMarker } from '@promoeye/shared'
 import type { AffiliateCheckDTO, AffiliateCheckRow, AffiliateMode, CheckStatus } from '@promoeye/shared'
 import { config } from '../config.js'
 import { prisma } from '../lib/prisma.js'
 import { buildOutboundUrl, isSafeOutbound } from './affiliate.js'
+import { shopeeCredentials } from '../collector/adapters/shopee.js'
 
 /**
  * Confere os links de afiliado antes que a Black Friday descubra o problema
@@ -32,6 +34,7 @@ const NETWORK_HOSTS = [
   'divulgador.magalu.com',
   'amzn.to',
   'onelink.me',
+  'shope.ee',
 ]
 
 const hostOf = (url: string): string | null => {
@@ -47,6 +50,23 @@ const sameSite = (host: string, domain: string) => {
   return host === d || host.endsWith(`.${d}`)
 }
 const knownNetwork = (host: string) => NETWORK_HOSTS.some((n) => host === n || host.endsWith(`.${n}`))
+
+/** Onde o afiliado vende com a vitrine da própria loja: chegar lá é chegar na loja. */
+const AFFILIATE_STOREFRONTS: Record<string, string[]> = {
+  'magazineluiza.com.br': ['magazinevoce.com.br'],
+}
+const storeHost = (host: string, domain: string) =>
+  sameSite(host, domain) ||
+  (AFFILIATE_STOREFRONTS[domain.toLowerCase().replace(/^www\./, '')] ?? []).some((h) => host === h || host.endsWith(`.${h}`))
+
+const pathOf = (url: string): string => {
+  try {
+    const u = new URL(url)
+    return u.pathname + u.search
+  } catch {
+    return ''
+  }
+}
 
 const worst = (a: CheckStatus, b: CheckStatus): CheckStatus => {
   const rank: Record<CheckStatus, number> = { none: 0, ok: 1, warn: 2, error: 3 }
@@ -83,7 +103,18 @@ export function checkStoreTemplate(store: StoreLite, sample: SampleOffer | null)
   if (!template) return { ...base, messages: ['Sem afiliado: o clique vai para a loja sem comissão.'] }
 
   const productUrl = sample?.url ?? `https://${store.domain.replace(/^https?:\/\//, '')}/`
-  const wrapper = /\{url(_encoded)?\}|\{id\}/.test(template)
+  if (isUrlWithoutMarker(template)) {
+    return {
+      ...base,
+      mode: 'param',
+      status: 'error',
+      sampleUrl: productUrl,
+      messages: [
+        'O modelo é um link inteiro sem marcador, então o clique vai para a loja sem comissão. Ponha {path} (loja de afiliado, como a da Magalu) ou {url_encoded} (rede) onde entra o produto, ou use parametro=valor.',
+      ],
+    }
+  }
+  const wrapper = hasAffiliateMarker(template)
   const mode: AffiliateMode = wrapper ? 'wrapper' : 'param'
   const out = buildOutboundUrl(productUrl, { template, externalId: sample?.externalId })
   let status: CheckStatus = 'ok'
@@ -107,7 +138,12 @@ export function checkStoreTemplate(store: StoreLite, sample: SampleOffer | null)
       status = worst(status, 'warn')
       messages.push(`O link sai por ${host}, que não é a loja nem uma rede conhecida. Confira se é a sua rede de afiliados.`)
     }
-    if (!out.includes(encodeURIComponent(productUrl)) && !out.includes(productUrl) && !(template.includes('{id}') && sample)) {
+    const carriesProduct =
+      out.includes(encodeURIComponent(productUrl)) ||
+      out.includes(productUrl) ||
+      (template.includes('{id}') && sample !== null) ||
+      (template.includes('{path}') && pathOf(productUrl) !== '' && out.includes(pathOf(productUrl)))
+    if (!carriesProduct) {
       status = worst(status, 'error')
       messages.push('O link gerado não leva o endereço do produto: a rede não vai saber para onde mandar.')
     }
@@ -163,6 +199,45 @@ export function checkOfferLink(store: StoreLite, offer: { id: string; affiliateU
   return { ...row, messages: ['Link https para a loja ou uma rede conhecida.'] }
 }
 
+/**
+ * Shopee sem modelo na loja: o link de afiliado vem pronto da API de afiliados
+ * em cada oferta (`offerLink`). Sem a credencial, só o link colado à mão vale.
+ */
+export function checkShopeeStore(
+  store: StoreLite,
+  sample: { id: string; affiliateUrl: string } | null,
+  hasCredentials: boolean
+): AffiliateCheckRow {
+  if (!hasCredentials) {
+    return {
+      storeId: store.id,
+      storeName: store.name,
+      mode: 'none',
+      status: 'none',
+      messages: ['Sem a credencial da API de afiliados, a Shopee é manual: cole o seu link (s.shopee.com.br/…) em cada oferta.'],
+      sampleOfferId: null,
+      sampleUrl: null,
+      finalUrl: null,
+      hops: null,
+    }
+  }
+  if (!sample) {
+    return {
+      storeId: store.id,
+      storeName: store.name,
+      mode: 'offer',
+      status: 'warn',
+      messages: ['A API da Shopee devolve o seu link de afiliado em cada oferta, mas ainda não há oferta coletada para conferir.'],
+      sampleOfferId: null,
+      sampleUrl: null,
+      finalUrl: null,
+      hops: null,
+    }
+  }
+  const row = checkOfferLink(store, sample)
+  return row.status === 'ok' ? { ...row, messages: ['O link de afiliado vem pronto da API da Shopee em cada oferta.'] } : row
+}
+
 /** Segue até 6 redirecionamentos sem baixar a página. */
 export async function followRedirects(url: string, timeoutMs = 8000): Promise<{ finalUrl: string; hops: number; status: number }> {
   let current = url
@@ -201,7 +276,7 @@ async function liveCheck(row: AffiliateCheckRow, store: StoreLite, template: str
       out.messages.push(`A loja recusou a conferência automática (HTTP ${r.status}); abra o link no navegador para confirmar.`)
       return out
     }
-    if (!sameSite(host, store.domain) && row.mode !== 'offer') {
+    if (!storeHost(host, store.domain) && row.mode !== 'offer') {
       out.status = worst(out.status, 'warn')
       out.messages.push(`Depois de ${r.hops} redirecionamento(s), o link parou em ${host}, não na loja.`)
     }
@@ -223,6 +298,18 @@ export async function runAffiliateCheck(opts: { live: boolean }): Promise<Affili
   const stores = await prisma.store.findMany({ where: { enabled: true }, orderBy: { sortOrder: 'asc' } })
   const rows: AffiliateCheckRow[] = []
   for (const s of stores) {
+    if (s.adapter === 'SHOPEE' && !s.affiliateTemplate?.trim()) {
+      const withLink = await prisma.offer.findFirst({
+        where: { storeId: s.id, hidden: false, source: 'AUTO', affiliateUrl: { not: null } },
+        orderBy: { lastSeenAt: 'desc' },
+        select: { id: true, affiliateUrl: true },
+      })
+      const sample = withLink?.affiliateUrl ? { id: withLink.id, affiliateUrl: withLink.affiliateUrl } : null
+      let row = checkShopeeStore(s, sample, shopeeCredentials() !== null)
+      if (opts.live) row = await liveCheck(row, s, null)
+      rows.push(row)
+      continue
+    }
     const sample = await prisma.offer.findFirst({
       where: { storeId: s.id, hidden: false, affiliateUrl: null },
       orderBy: { lastSeenAt: 'desc' },
@@ -233,7 +320,8 @@ export async function runAffiliateCheck(opts: { live: boolean }): Promise<Affili
     rows.push(row)
   }
   const manual = await prisma.offer.findMany({
-    where: { affiliateUrl: { not: null }, hidden: false },
+    // As da Shopee coletadas pela API já estão na linha da loja (o link veio da API, não da mão).
+    where: { affiliateUrl: { not: null }, hidden: false, NOT: { source: 'AUTO', store: { adapter: 'SHOPEE' } } },
     include: { store: true },
     orderBy: { lastSeenAt: 'desc' },
     take: 60,

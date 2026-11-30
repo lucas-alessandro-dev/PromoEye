@@ -1152,6 +1152,42 @@ img {
   margin-left: var(--s-2);
 }
 
+/* "Mais" (details) ao lado do "Editar": details é bloco e caía para a linha de baixo. */
+.cell-actions > .menu {
+  display: inline-block;
+  vertical-align: top;
+  margin-left: var(--s-2);
+}
+
+/* Linha apagada (pausada, vencida…): só os dados; botões e o menu "Mais"
+   ficam nítidos (a opacidade na linha deixava o menu aberto transparente). */
+.rtable tr.is-muted {
+  opacity: 1;
+}
+
+.rtable tr.is-muted > td:not(.cell-actions) {
+  opacity: 0.72;
+}
+
+/* O overflow da tabela arredonda os cantos, mas cortava o menu aberto. */
+.rtable:has(.menu[open]) {
+  overflow: visible;
+}
+
+@media (min-width: 761px) {
+  /* Na coluna de ações (à direita), o menu abre para a esquerda, sem sair da tela. */
+  .cell-actions .menu-panel {
+    left: auto;
+    right: 0;
+  }
+
+  /* Na última linha, abre para cima: para baixo, ficaria fora da tela. */
+  .rtable tr:last-child .cell-actions .menu-panel {
+    top: auto;
+    bottom: calc(100% + 4px);
+  }
+}
+
 .strong-link {
   font-weight: 500;
 }
@@ -1186,19 +1222,35 @@ img {
     margin-bottom: var(--s-3);
   }
 
+  /*
+   * Rótulo à esquerda, valor à direita. O rótulo flutua no recuo da célula e
+   * todo o conteúdo (texto, link, selo, linhas extras) fica na coluna do valor.
+   * Com grid, cada filho da célula virava uma célula da grade e caía na coluna
+   * do rótulo. flow-root: a célula cresce se o rótulo quebrar linha.
+   */
+  .rtable {
+    --td-label: clamp(110px, 33vw, 220px);
+  }
+
   .rtable td {
-    display: grid;
-    grid-template-columns: minmax(110px, 38%) minmax(0, 1fr);
-    gap: var(--s-2);
+    display: flow-root;
     border: 0;
-    padding: 6px 0;
+    padding: 6px 0 6px calc(var(--td-label) + var(--s-2));
   }
 
   .rtable td::before {
     content: attr(data-label);
+    float: left;
+    width: var(--td-label);
+    margin-left: calc(-1 * (var(--td-label) + var(--s-2)));
+    padding-top: 2px;
     font-size: 0.8rem;
     font-weight: 500;
     color: var(--text-soft);
+  }
+
+  .rtable td.cell-actions {
+    padding-left: 0;
   }
 
   .cell-actions {
@@ -1206,7 +1258,8 @@ img {
     text-align: left;
   }
 
-  .cell-actions .btn + .btn {
+  .cell-actions .btn + .btn,
+  .cell-actions > .menu {
     margin-left: 0;
   }
 

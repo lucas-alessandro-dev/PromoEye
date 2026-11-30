@@ -4,6 +4,7 @@ import { publicUrl } from '../config.js'
 import { num, numReq } from '../lib/prisma.js'
 import type { Viewer } from '../plugins/auth.js'
 import { buildOutboundUrl, hasAffiliate } from './affiliate.js'
+import { setupNeeded } from '../collector/adapters/index.js'
 
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null)
 
@@ -83,6 +84,7 @@ export function storeDTO(s: Store & { _count?: { offers: number } }, v: Viewer):
     name: s.name,
     domain: s.domain,
     adapter: s.adapter,
+    setupNeeded: setupNeeded(s),
     enabled: s.enabled,
     sellerPolicy: s.sellerPolicy,
     affiliateTemplate: v.role === 'ADMIN' ? s.affiliateTemplate : null,

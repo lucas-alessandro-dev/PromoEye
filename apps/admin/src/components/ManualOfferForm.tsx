@@ -36,8 +36,10 @@ export function ManualOfferModal({
   onClose: () => void
   onCreated: (o: OfferDTO) => void
 }) {
-  // Lojas manuais primeiro: é para elas que este formulário existe.
-  const sortedStores = [...stores].sort((a, b) => Number(b.adapter === 'MANUAL') - Number(a.adapter === 'MANUAL'))
+  // Lojas manuais primeiro: é para elas que este formulário existe. A Shopee
+  // sem credencial da API (setupNeeded) também é manual por enquanto.
+  const manual = (s: StoreDTO) => s.adapter === 'MANUAL' || Boolean(s.setupNeeded)
+  const sortedStores = [...stores].sort((a, b) => Number(manual(b)) - Number(manual(a)))
   // Link de afiliado colado é do negócio: só o admin vê o campo (o servidor ignora dos demais).
   const affiliate = useAuth().can('offers.affiliate')
   const [form, setForm] = useState({
@@ -136,7 +138,7 @@ export function ManualOfferModal({
             {sortedStores.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
-                {s.adapter === 'MANUAL' ? ' (manual)' : ''}
+                {manual(s) ? ' (manual)' : ''}
               </option>
             ))}
           </SelectField>

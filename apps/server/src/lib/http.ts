@@ -24,6 +24,9 @@ export interface FetchOptions {
   timeoutMs?: number
   signal?: AbortSignal
   headers?: Record<string, string>
+  /** POST só para APIs de consulta (GraphQL da Shopee): repetir não muda nada do outro lado. */
+  method?: 'GET' | 'POST'
+  body?: string
 }
 
 /**
@@ -42,6 +45,8 @@ export async function httpGet(url: string, opts: FetchOptions = {}): Promise<{ s
     opts.signal?.addEventListener('abort', onAbort, { once: true })
     try {
       const res = await fetch(url, {
+        method: opts.method ?? 'GET',
+        ...(opts.body !== undefined ? { body: opts.body } : {}),
         signal: ctrl.signal,
         redirect: 'follow',
         headers: {
@@ -84,6 +89,22 @@ export async function httpGetJson<T>(url: string, opts: FetchOptions = {}): Prom
   const { body } = await httpGet(url, { ...opts, accept: 'json' })
   try {
     return JSON.parse(body) as T
+  } catch {
+    throw new Error('a loja respondeu algo que não é JSON')
+  }
+}
+
+/** POST de um corpo JSON já serializado (a assinatura da Shopee é sobre estes bytes exatos). */
+export async function httpPostJson<T>(url: string, body: string, opts: FetchOptions = {}): Promise<T> {
+  const res = await httpGet(url, {
+    ...opts,
+    method: 'POST',
+    body,
+    accept: 'json',
+    headers: { 'Content-Type': 'application/json', ...opts.headers },
+  })
+  try {
+    return JSON.parse(res.body) as T
   } catch {
     throw new Error('a loja respondeu algo que não é JSON')
   }

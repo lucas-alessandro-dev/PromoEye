@@ -3,7 +3,7 @@ import { alertSignupInput, parseMoneyInput } from '@promoeye/shared'
 import { breadcrumbLd, itemLd, jsonLdScript, productLd } from '../apps/server/src/lib/jsonld.js'
 import { alertMail, confirmMail, notifyDecision, RENOTIFY_MIN_MS, type BestOffer } from '../apps/server/src/services/alerts/rules.js'
 import { alertSignature, alertUrl, verifyAlertSignature } from '../apps/server/src/services/alerts/tokens.js'
-import { checkOfferLink, checkStoreTemplate } from '../apps/server/src/services/affiliate-check.js'
+import { checkOfferLink, checkShopeeStore, checkStoreTemplate } from '../apps/server/src/services/affiliate-check.js'
 
 // ── JSON-LD ─────────────────────────────────────────────────────────────────
 
@@ -166,10 +166,38 @@ describe('verificação dos links de afiliado', () => {
     expect(checkStoreTemplate({ ...store, affiliateTemplate: 'http://www.awin1.com/?u={url_encoded}' }, s).status).toBe('error')
   })
 
+  it('Magalu com {path}: ok, leva o caminho do produto para a loja de afiliado', () => {
+    const magalu = { id: 'magalu', name: 'Magazine Luiza', domain: 'www.magazineluiza.com.br', affiliateTemplate: 'https://www.magazinevoce.com.br/magazinepromoeye{path}' }
+    const s = { id: 'o4', url: 'https://www.magazineluiza.com.br/fritadeira-xyz/p/237184100/ep/fit/', externalId: '237184100' }
+    expect(checkStoreTemplate(magalu, s)).toMatchObject({
+      mode: 'wrapper',
+      status: 'ok',
+      sampleUrl: 'https://www.magazinevoce.com.br/magazinepromoeye/fritadeira-xyz/p/237184100/ep/fit/',
+    })
+    // Sem oferta para testar, cai na página inicial da loja: só aviso.
+    expect(checkStoreTemplate(magalu, null)).toMatchObject({ status: 'warn', sampleUrl: 'https://www.magazinevoce.com.br/magazinepromoeye/' })
+  })
+
+  it('link inteiro colado sem marcador: erro, com o jeito certo na mensagem', () => {
+    const ml = { id: 'mercadolivre', name: 'Mercado Livre', domain: 'www.mercadolivre.com.br', affiliateTemplate: 'https://www.mercadolivre.com.br/social/allu2219049' }
+    const r = checkStoreTemplate(ml, { id: 'o5', url: 'https://www.mercadolivre.com.br/p/MLB1', externalId: 'MLB1' })
+    expect(r).toMatchObject({ status: 'error', sampleUrl: 'https://www.mercadolivre.com.br/p/MLB1' })
+    expect(r.messages[0]).toContain('{path}')
+  })
+
   it('link colado na oferta manual: https e domínio conhecido', () => {
     const ml = { id: 'mercadolivre', name: 'Mercado Livre', domain: 'www.mercadolivre.com.br', affiliateTemplate: null }
     expect(checkOfferLink(ml, { id: 'o', affiliateUrl: 'https://meli.la/abc123' }).status).toBe('ok')
     expect(checkOfferLink(ml, { id: 'o', affiliateUrl: 'http://meli.la/abc123' }).status).toBe('error')
     expect(checkOfferLink(ml, { id: 'o', affiliateUrl: 'https://bit.ly/x' }).status).toBe('warn')
+  })
+
+  it('Shopee: o link vem da API; sem credencial é manual; sem oferta ainda, aviso', () => {
+    const shopee = { id: 'shopee', name: 'Shopee', domain: 'shopee.com.br', affiliateTemplate: null }
+    expect(checkShopeeStore(shopee, null, false)).toMatchObject({ status: 'none', mode: 'none' })
+    expect(checkShopeeStore(shopee, null, true)).toMatchObject({ status: 'warn', mode: 'offer' })
+    const ok = checkShopeeStore(shopee, { id: 'o6', affiliateUrl: 'https://s.shopee.com.br/AbCdEf' }, true)
+    expect(ok).toMatchObject({ status: 'ok', mode: 'offer', sampleUrl: 'https://s.shopee.com.br/AbCdEf' })
+    expect(ok.messages[0]).toContain('API da Shopee')
   })
 })

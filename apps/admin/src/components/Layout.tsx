@@ -15,6 +15,7 @@ const NAV: { to: string; label: string; end?: boolean; cap?: Capability | 'accou
   { to: '/catalogo', label: 'Catálogo', cap: 'catalog' },
   { to: '/alertas', label: 'Alertas', cap: 'alerts' },
   { to: '/whatsapp', label: 'WhatsApp', cap: 'whatsapp' },
+  { to: '/telegram', label: 'Telegram', cap: 'telegram' },
   { to: '/usuarios', label: 'Usuários', cap: 'users' },
   { to: '/configuracoes', label: 'Configurações', cap: 'settings' },
   { to: '/conta', label: 'Minha conta', cap: 'account' },

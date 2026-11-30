@@ -1,9 +1,9 @@
-import { formatWhatsAppMessage } from '@promoeye/shared'
+import { formatWhatsAppMessage, REPEAT_WINDOW_MS, shouldAnnounce, type MessageChannel } from '@promoeye/shared'
 import type { Offer, Store, WatchItem } from '@prisma/client'
 import { config, publicUrl } from '../config.js'
 import { BlockedError, sleep } from '../lib/http.js'
 import { num, numReq, prisma } from '../lib/prisma.js'
-import { autoQueueEnabled, getSettings } from '../services/settings.js'
+import { autoQueueEnabled, getSettings, telegramAutoQueueEnabled, telegramDraftEnabled } from '../services/settings.js'
 import { adapterFor } from './adapters/index.js'
 import { matchOffer, outlierCut, requiredTerms, sellerAllowed, type MatchRules, type SellerRules } from './matcher.js'
 import { containsTerm, normalize } from '../lib/text.js'
@@ -24,7 +24,6 @@ import { collectableItems } from '../services/access.js'
  * mais requisições que isso.
  */
 
-const HOUR = 3_600_000
 export { FRESH_MS }
 
 type StoreResult = { ok: true; rows: RawOffer[] } | { ok: false; error: string }
@@ -331,6 +330,8 @@ async function processItem(
           lowestPrice: raw.price,
           highestPrice: raw.price,
           lowestPriceAt: now,
+          // Link de afiliado que a fonte devolve pronto (API da Shopee).
+          ...(raw.affiliateUrl ? { affiliateUrl: raw.affiliateUrl } : {}),
           history: { create: { price: raw.price, listPrice: raw.listPrice, available: raw.available, at: now } },
         },
       })
@@ -354,6 +355,8 @@ async function processItem(
       where: { id: existing.id },
       data: {
         ...data,
+        // O link colado à mão no painel vence: o da fonte só entra se a oferta não tem nenhum.
+        ...(raw.affiliateUrl && !existing.affiliateUrl ? { affiliateUrl: raw.affiliateUrl } : {}),
         ...(changed ? { lastChangeAt: now } : {}),
         ...(raw.available && raw.price < lowest ? { lowestPrice: raw.price, lowestPriceAt: now } : {}),
         ...(raw.price > highest ? { highestPrice: raw.price } : {}),
@@ -468,12 +471,18 @@ async function processItem(
 
   // 6. Rascunho para o grupo: só a oferta mais barata do item, e só se for
   //    promoção e mais barata que a última que já mandamos. Assim o grupo não
-  //    recebe cinco mensagens do mesmo iPhone em cores diferentes.
-  //    Item de cliente nunca vai para o grupo: é só dele.
-  if (settings.whatsapp.autoDraft && best?.isDeal && item.ownerId === null) {
-    await draftForBestDeal(item, best.offer.id)
+  //    recebe cinco mensagens do mesmo iPhone em cores diferentes. Todo item
+  //    da PromoEye vai para os dois canais (WhatsApp, Telegram); cada um tem a
+  //    sua mensagem e aplica a regra de repetição sobre as mensagens dele.
+  //    Item de cliente nunca vai para grupo nenhum: é só dele.
+  if (best?.isDeal && item.ownerId === null) {
+    if (settings.whatsapp.autoDraft) await draftForBestDeal(item, best.offer.id)
+    if (await telegramDraftEnabled()) await draftForBestDeal(item, best.offer.id, { channel: 'telegram' })
   }
 }
+
+/** Parâmetro do /ir/ que diz de onde veio o clique (go.ts). */
+const CLICK_PARAM: Record<MessageChannel, string> = { whatsapp: 'wa', telegram: 'tg' }
 
 /**
  * Monta a mensagem do grupo para a oferta. Com o envio automático ligado ela
@@ -484,23 +493,29 @@ async function processItem(
 export async function draftForBestDeal(
   item: WatchItem,
   offerId: string,
-  opts: { force?: boolean } = {}
+  opts: { force?: boolean; channel?: MessageChannel } = {}
 ): Promise<boolean> {
   const force = opts.force ?? false
+  const channel = opts.channel ?? 'whatsapp'
   // O grupo é da vitrine: só itens da PromoEye (a amostra), nunca o de um cliente.
   if (item.ownerId !== null) return false
   const offer = await prisma.offer.findUnique({ where: { id: offerId }, include: { store: true } })
   if (!offer) return false
   const price = numReq(offer.price)
+  const autoQueue = channel === 'telegram' ? await telegramAutoQueueEnabled() : await autoQueueEnabled()
 
+  // Regra de repetição (packages/shared/src/channels.ts): só conta o que o
+  // canal já avisou ou ainda vai avisar, nunca o que a fila descartou.
   if (!force) {
-    const last = await prisma.outboundMessage.findFirst({
-      where: { offer: { watchItemId: item.id } },
+    const now = new Date()
+    const history = await prisma.outboundMessage.findMany({
+      where: { channel, offer: { watchItemId: item.id }, createdAt: { gte: new Date(now.getTime() - REPEAT_WINDOW_MS) } },
       orderBy: { createdAt: 'desc' },
+      take: 200,
+      select: { status: true, price: true, createdAt: true, error: true },
     })
-    const lastPrice = num(last?.price)
-    const recent = last && Date.now() - last.createdAt.getTime() < 7 * 24 * HOUR
-    if (recent && lastPrice !== null && price >= lastPrice * 0.99) return false
+    const past = history.map((m) => ({ ...m, price: num(m.price) }))
+    if (!shouldAnnounce({ price, now, autoQueue, history: past })) return false
   }
 
   const reason =
@@ -512,32 +527,41 @@ export async function draftForBestDeal(
     storeName: offer.store.name,
     price,
     listPrice: num(offer.listPrice),
+    cardPrice: num(offer.cardPrice),
+    pixPrice: num(offer.pixPrice),
     installments: offer.installments,
     flags: offer.flags,
-    link: `${publicUrl}/ir/${offer.id}?c=wa`,
+    link: `${publicUrl}/ir/${offer.id}?c=${CLICK_PARAM[channel]}`,
     realDiscountPct: offer.realDiscountPct,
   })
-  const queue = !force && (await autoQueueEnabled())
+  const queue = !force && autoQueue
   const created = await prisma.outboundMessage.create({
-    data: { offerId: offer.id, price, reason, body, status: queue ? 'QUEUED' : 'DRAFT', queuedAt: queue ? new Date() : null },
+    data: { channel, offerId: offer.id, price, reason, body, status: queue ? 'QUEUED' : 'DRAFT', queuedAt: queue ? new Date() : null },
   })
-  // No máximo UMA mensagem ativa por item: a nova (mais barata) substitui as
-  // que ainda esperavam. O botão "Gerar mensagem" (force) não mexe nas outras:
-  // quem pediu quer comparar antes de decidir.
-  if (!force) await supersedeOlderMessages(item.id, created.id, created.createdAt)
+  // No máximo UMA mensagem ativa por item em cada canal: a nova substitui as
+  // que ainda esperavam (inclusive o rascunho gerado antes de o envio
+  // automático ser ligado). O botão "Gerar mensagem" (force) não mexe nas
+  // outras: quem pediu quer comparar antes de decidir.
+  if (!force) await supersedeOlderMessages(item.id, created.id, created.createdAt, channel)
   return true
 }
 
-/** Rascunhos e mensagens na fila do mesmo item, mais velhos que `keepId`, viram DISCARDED com o motivo. */
-export async function supersedeOlderMessages(watchItemId: string, keepId: string, before: Date): Promise<number> {
+/** Rascunhos e mensagens na fila do mesmo item e canal, mais velhos que `keepId`, viram DISCARDED com o motivo. */
+export async function supersedeOlderMessages(
+  watchItemId: string,
+  keepId: string,
+  before: Date,
+  channel: MessageChannel = 'whatsapp'
+): Promise<number> {
   const res = await prisma.outboundMessage.updateMany({
     where: {
       id: { not: keepId },
+      channel,
       status: { in: ['DRAFT', 'QUEUED'] },
       createdAt: { lte: before },
       offer: { watchItemId },
     },
-    data: { status: 'DISCARDED', error: 'Substituída por uma mensagem mais nova (e mais barata) do mesmo item.' },
+    data: { status: 'DISCARDED', error: 'Substituída por uma mensagem mais nova do mesmo item.' },
   })
   return res.count
 }

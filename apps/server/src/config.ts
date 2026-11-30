@@ -88,6 +88,16 @@ const envSchema = z.object({
     .default('default'),
 
   /**
+   * Bot do Telegram para postar no grupo ou canal (crie com o @BotFather).
+   * É segredo: quem tem o token posta em nome do bot. Vazio desliga o canal.
+   */
+  TELEGRAM_BOT_TOKEN: z
+    .string()
+    .trim()
+    .default('')
+    .refine((v) => v === '' || /^\d{5,15}:[\w-]{30,60}$/.test(v), 'TELEGRAM_BOT_TOKEN: cole o token inteiro que o @BotFather mostrou (123456789:AA…)'),
+
+  /**
    * E-mail dos alertas "me avise quando baixar" (Brevo, Amazon SES, Resend,
    * Mailgun… qualquer SMTP). Ex.: smtps://usuario:senha@smtp-relay.brevo.com:465
    * Vazio desliga os alertas: o formulário some da vitrine e nada é enviado.
@@ -99,6 +109,22 @@ const envSchema = z.object({
     .refine((v) => v === '' || /^smtps?:\/\/[^\s]+$/.test(v), 'SMTP_URL precisa começar com smtp:// ou smtps://'),
   /** Remetente, num domínio que o provedor de SMTP autorizou (SPF/DKIM): PromoEye <alertas@seudominio.com.br> */
   SMTP_FROM: z.string().trim().max(200).default(''),
+
+  /**
+   * API oficial do programa Shopee Afiliados (affiliate.shopee.com.br ›
+   * Open API). É segredo: com ele, qualquer um consulta em nome da sua conta.
+   * Os dois vazios = a Shopee fica como loja manual.
+   */
+  SHOPEE_APP_ID: z
+    .string()
+    .trim()
+    .default('')
+    .refine((v) => v === '' || /^\S{4,64}$/.test(v), 'SHOPEE_APP_ID: cole o AppID que o painel de afiliados da Shopee mostrou, sem espaços'),
+  SHOPEE_APP_SECRET: z
+    .string()
+    .trim()
+    .default('')
+    .refine((v) => v === '' || /^\S{8,256}$/.test(v), 'SHOPEE_APP_SECRET: cole o segredo inteiro, sem espaços'),
 })
 
 function load() {
@@ -108,6 +134,13 @@ function load() {
     }
     if (v.SMTP_URL && !/<[^@\s]+@[^>\s]+>|^[^@\s<>]+@[^@\s<>]+$/.test(v.SMTP_FROM)) {
       ctx.addIssue({ code: 'custom', path: ['SMTP_FROM'], message: 'com SMTP_URL definido, informe o remetente: PromoEye <alertas@seudominio.com.br>' })
+    }
+    if (!v.SHOPEE_APP_ID !== !v.SHOPEE_APP_SECRET) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [v.SHOPEE_APP_ID ? 'SHOPEE_APP_SECRET' : 'SHOPEE_APP_ID'],
+        message: 'defina SHOPEE_APP_ID e SHOPEE_APP_SECRET juntos',
+      })
     }
     const windows = [
       ['PEAK_FROM', 'PEAK_UNTIL'],

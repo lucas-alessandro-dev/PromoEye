@@ -14,8 +14,11 @@
  *    "tráfego suspeito"), inclusive Chrome headless. Ficam como MANUAL: a
  *    oferta entra pelo painel, com o seu link de afiliado. Não tentamos driblar
  *    o bloqueio.
+ *  - Shopee (24/11/2026): o site também bloqueia robôs, mas a Shopee tem uma
+ *    API oficial para afiliados (GraphQL, com o AppID e o segredo do programa
+ *    Shopee Afiliados). Sem a credencial no .env, a loja funciona como MANUAL.
  */
-export type StoreAdapterId = 'VTEX' | 'KABUM' | 'AMAZON' | 'MANUAL'
+export type StoreAdapterId = 'VTEX' | 'KABUM' | 'AMAZON' | 'SHOPEE' | 'MANUAL'
 
 export interface StoreSeed {
   id: string
@@ -87,6 +90,17 @@ export const DEFAULT_STORES: StoreSeed[] = [
   vtex('rihappy', 'Ri Happy', 'www.rihappy.com.br', 'Maior rede de lojas de brinquedos do país', 90),
   vtex('cea', 'C&A', 'www.cea.com.br', 'Loja on-line da rede C&A', 91),
   vtex('vivara', 'Vivara', 'www.vivara.com.br', 'Loja oficial da joalheria', 92, 'catalog'),
+  {
+    id: 'shopee',
+    name: 'Shopee',
+    domain: 'shopee.com.br',
+    adapter: 'SHOPEE',
+    config: {},
+    enabled: true,
+    sellerPolicy: 'OFFICIAL_ONLY',
+    trustNote: 'Só lojas oficiais (Shopee Mall) da lista de confiáveis, com a garantia da Shopee',
+    sortOrder: 100,
+  },
   {
     id: 'mercadolivre',
     name: 'Mercado Livre',
